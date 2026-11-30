@@ -46,6 +46,47 @@ class BulkMergeTests(unittest.TestCase):
             self.assertEqual(_identity_index(db, 'flavor_reference')[key], 302)
             self.assertEqual(db.execute('SELECT active FROM flavor_reference WHERE id=301').fetchone()[0], 0)
 
+    def test_active_override_keeps_real_session_snapshot_and_steps(self):
+        from services.guided_mix_session_service import create_guided_mix_session, get_guided_session_bundle, complete_guided_step_with_policy
+        from models.tvw_admin_repo import execute_flavour_merge_into
+        with base.flask_app.app_context():
+            db = get_db()
+            self.seed_duplicates(db)
+            db.commit()
+            sid, _, _ = create_guided_mix_session(user_id=1, recipe_id=1, requested_version_id=1,
+                target_ml=30, target_nic_mg_ml=0, nic_base_mg_ml=100, pg_ratio=30, vg_ratio=70, nicotine_carrier='PG')
+            before = db.execute('SELECT result_json FROM mix_sessions WHERE id=?',(sid,)).fetchone()[0]
+            steps = [tuple(r) for r in db.execute('SELECT * FROM mix_session_steps WHERE mix_session_id=? ORDER BY id',(sid,))]
+            with self.assertRaises(ValueError):
+                execute_flavour_merge_into(source_flavour_id=301,target_flavour_id=302,actor_user_id=1,actor_role='Master')
+            execute_flavour_merge_into(source_flavour_id=301,target_flavour_id=302,actor_user_id=1,actor_role='Master',allow_active_mixes=True)
+            self.assertEqual(db.execute('SELECT result_json FROM mix_sessions WHERE id=?',(sid,)).fetchone()[0],before)
+            self.assertEqual([tuple(r) for r in db.execute('SELECT * FROM mix_session_steps WHERE mix_session_id=? ORDER BY id',(sid,))],steps)
+            bundle = get_guided_session_bundle(session_id=sid, user_id=1)
+            self.assertIsNotNone(bundle)
+            first = bundle['progress']['current_step_no']
+            complete_guided_step_with_policy(session_id=sid, user_id=1, step_no=first)
+            self.assertNotEqual(get_guided_session_bundle(session_id=sid,user_id=1)['progress']['current_step_no'], first)
+            plans = service.duplicate_plan(db)
+            self.assertTrue(any(p['issues'] for p in plans))
+            plans = service.duplicate_plan(db, allow_active_mixes=True)
+            snapshot = db.execute('SELECT result_json FROM mix_sessions WHERE id=?',(sid,)).fetchone()[0]
+            service.consolidate_groups(db, plans, actor_user_id=1, actor_role='Master', allow_active_mixes=True)
+            self.assertEqual(db.execute('SELECT result_json FROM mix_sessions WHERE id=?',(sid,)).fetchone()[0],snapshot)
+            self.assertTrue(db.execute("SELECT 1 FROM tvw_admin_audit_logs WHERE action='catalogue_active_mix_override'").fetchone())
+
+
+
+    def test_legacy_active_mix_cannot_be_forced(self):
+        from models.tvw_admin_repo import execute_flavour_merge_into
+        with base.flask_app.app_context():
+            db = get_db()
+            self.seed_duplicates(db)
+            db.execute('UPDATE mix_sessions SET completed_at=NULL WHERE id=1')
+            db.commit()
+            with self.assertRaisesRegex(ValueError, 'frozen formula'):
+                execute_flavour_merge_into(source_flavour_id=301,target_flavour_id=302,actor_user_id=1,actor_role='Master',allow_active_mixes=True)
+
     def test_stale_preview_rejected_before_writes(self):
         with base.flask_app.app_context():
             db = get_db()

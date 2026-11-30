@@ -75,6 +75,7 @@
           <input class="form-check-input" type="checkbox" name="confirm_merge" value="1" required>
           These entries are the same concentrate.
         </label>
+        <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="allow_active_mixes" value="1"> Force merge despite unfinished mixes. Their saved steps, amounts and recovery data will remain unchanged. Legacy sessions without complete snapshots still block the merge.</label>
         <button type="submit" name="action" value="execute_merge" class="btn btn-warning btn-sm">Merge flavours</button>
       </form>
     </div>
