@@ -14,7 +14,7 @@
 
   <p class="small text-secondary mb-3">
     <strong>Source</strong> (#{{ source.id }}) will point at <strong>target</strong> (#{{ target.id }}).
-    Full merge repoints recipe ingredients (<code>recipe_items</code>), consolidates stash rows, and moves notes/reviews. The source row is hidden and marked merged — it is <strong>not</strong> deleted.
+    Recipes, stash and Lab stock, notebooks, tastings, reviews and purchase records will be available under the target. The original entry remains as an alias for historical mixes and supplier records.
   </p>
 
   <div class="row g-3 mb-4">
@@ -29,6 +29,9 @@
           <p class="small mb-0">Recipe line items (via ref): <strong>{{ source.recipe_item_count }}</strong></p>
           <p class="small mb-0">Stash rows: <strong>{{ source.stash_count }}</strong></p>
           <p class="small mb-0">Notes / reviews: <strong>{{ source.note_count }}</strong> / <strong>{{ source.review_count }}</strong></p>
+          {% for label, count in source.related_counts.items() %}
+            <p class="small mb-0">{{ label }}: <strong>{{ count }}</strong></p>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -43,6 +46,9 @@
           <p class="small mb-0">Recipe line items (via ref): <strong>{{ target.recipe_item_count }}</strong></p>
           <p class="small mb-0">Stash rows: <strong>{{ target.stash_count }}</strong></p>
           <p class="small mb-0">Notes / reviews: <strong>{{ target.note_count }}</strong> / <strong>{{ target.review_count }}</strong></p>
+          {% for label, count in target.related_counts.items() %}
+            <p class="small mb-0">{{ label }}: <strong>{{ count }}</strong></p>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -54,11 +60,16 @@
     <div class="card shadow-sm card-body">
       <h2 class="h6 mb-3">Actions</h2>
       <form method="post">
-        <textarea class="form-control form-control-sm mb-3" name="reason" placeholder="Reason / ticket (audit)"></textarea>
-        <button type="submit" name="action" value="execute_merge" class="btn btn-danger btn-sm me-2 mb-2" onclick="return confirm('Run FULL merge: repoint recipes, stash, UGC, and mark source merged?');">Full merge into target</button>
-        <button type="submit" name="action" value="merge_pointer_only" class="btn btn-outline-warning btn-sm mb-2" onclick="return confirm('Pointer-only: only if source has zero recipe lines and zero stash. Moves notes/reviews. Continue?');">Pointer-only (UGC + alias)</button>
+        <input type="hidden" name="merge_token" value="{{ merge_token }}">
+        <label class="form-label" for="mergeReason">Reason (optional)</label>
+        <textarea id="mergeReason" class="form-control form-control-sm mb-3" name="reason" maxlength="500"></textarea>
+        <label class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" name="confirm_merge" value="1" required>
+          These entries are the same concentrate. Keep {{ target.brand }} · {{ target.canonical_name }}.
+        </label>
+        <button type="submit" name="action" value="execute_merge" class="btn btn-warning btn-sm">Merge into {{ target.canonical_name }}</button>
+        <a class="btn btn-outline-light btn-sm" href="{{ url_for('tvw_admin.flavour_merge_compare', source_id=target.id, target_id=source.id) }}">Swap source and target</a>
       </form>
-      <p class="small text-secondary mb-0 mt-2">Pointer-only is rejected automatically if the source still has recipe or stash usage — use full merge instead.</p>
     </div>
   {% endif %}
 </div>

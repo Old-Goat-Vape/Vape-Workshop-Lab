@@ -211,6 +211,16 @@ def _reviewed_matches(db, *, use_references):
         target = row["source_flavor_ref_id"] if use_references else row["id"]
         if target is not None:
             matches.setdefault(row["identity_key"], target)
+    for row in db.execute(f"""
+        SELECT tvw_catalogue_key(a.brand, a.canonical_name, a.category) AS identity_key,
+               f.id, f.source_flavor_ref_id
+        FROM flavours a JOIN flavours f ON f.id = a.merged_into_flavour_id
+        WHERE {visible_flavour_sql('f')}
+        ORDER BY a.id
+    """):
+        target = row["source_flavor_ref_id"] if use_references else row["id"]
+        if target is not None and row["identity_key"] is not None:
+            matches.setdefault(row["identity_key"], target)
     return reviewed_keys, matches
 
 

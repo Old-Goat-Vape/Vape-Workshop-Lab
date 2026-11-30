@@ -75,11 +75,9 @@
             </td>
             <td>{% if row.dup_group_size > 1 %}<span class="badge text-bg-info">{{ row.dup_group_size }}</span>{% else %}—{% endif %}</td>
             <td>
-              <form class="d-flex gap-1 align-items-center flex-wrap" method="get" action="{{ url_for('tvw_admin.flavour_merge_pick') }}">
-                <input type="hidden" name="source" value="{{ row.id }}">
-                <input class="form-control form-control-sm" name="target" type="number" min="1" placeholder="Target id" style="width:6rem" required>
-                <button class="btn btn-sm btn-outline-light" type="submit">Compare</button>
-              </form>
+              {% if not row.merged_into_flavour_id %}
+                <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick', source=row.id) }}">Find a match</a>
+              {% endif %}
             </td>
           </tr>
         {% else %}
