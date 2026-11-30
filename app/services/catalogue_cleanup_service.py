@@ -178,13 +178,21 @@ def _apply_validated_category_correction(db, current, *, actor_user_id, actor_ro
     }
 
 
-def validate_active_mix_snapshots(db, reference_ids):
-    """An override never edits an active bench; require its frozen formula and steps."""
+def active_guided_sessions_for_refs(db, reference_ids):
+    """Cancelled production batches cannot resume and are not live merge blockers."""
     placeholders = ','.join('?' for _ in reference_ids)
-    sessions = db.execute(f"""SELECT DISTINCT m.id,m.result_json FROM mix_sessions m
+    cancelled = ""
+    if _table_exists(db, 'production_job_batches'):
+        cancelled = "AND NOT EXISTS (SELECT 1 FROM production_job_batches pb WHERE pb.guided_mix_session_id=m.id AND pb.status='cancelled')"
+    return db.execute(f"""SELECT DISTINCT m.id,m.result_json FROM mix_sessions m
         JOIN recipe_items i ON i.version_id=m.recipe_version_id
         WHERE m.completed_at IS NULL AND m.abandoned_at IS NULL AND m.mode='guided'
-          AND i.ingredient_id IN ({placeholders})""", tuple(reference_ids)).fetchall()
+          AND i.ingredient_id IN ({placeholders}) {cancelled}""", tuple(reference_ids)).fetchall()
+
+
+def validate_active_mix_snapshots(db, reference_ids):
+    """An override never edits an active bench; require its frozen formula and steps."""
+    sessions = active_guided_sessions_for_refs(db, reference_ids)
     for row in sessions:
         try:
             meta = json.loads(row['result_json'] or '{}')
@@ -262,11 +270,7 @@ def duplicate_plan(db, *, allow_active_mixes=False):
                 issues.append(
                     f"Ingredient {ref_id} is shared with a catalogue entry outside this group"
                 )
-            active_mix = db.execute(
-                "SELECT 1 FROM mix_sessions ms JOIN recipe_items ri ON ri.version_id=ms.recipe_version_id "
-                "WHERE ms.completed_at IS NULL AND ms.abandoned_at IS NULL AND ms.mode='guided' AND ri.ingredient_id=? LIMIT 1",
-                (ref_id,),
-            ).fetchone()
+            active_mix = active_guided_sessions_for_refs(db, [ref_id])
             if active_mix:
                 if allow_active_mixes:
                     try:
@@ -537,11 +541,7 @@ def merge_pair(db, *, source_id, target_id, actor_user_id, actor_role, reason=""
             (source_ref, source_id),
         ).fetchone():
             raise ValueError("The source ingredient is shared with another catalogue entry. Review those links first.")
-        if db.execute(
-            "SELECT 1 FROM mix_sessions m JOIN recipe_items i ON i.version_id=m.recipe_version_id "
-            "WHERE m.completed_at IS NULL AND m.abandoned_at IS NULL AND m.mode='guided' AND i.ingredient_id IN (?,?) LIMIT 1",
-            (source_ref, target_ref),
-        ).fetchone():
+        if active_guided_sessions_for_refs(db, [source_ref, target_ref]):
             if not allow_active_mixes:
                 raise ValueError("Finish or abandon the guided mix using these flavours before merging.")
             if actor_role not in {'Master', 'Old Goat'}:

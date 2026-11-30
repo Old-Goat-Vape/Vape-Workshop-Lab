@@ -87,6 +87,25 @@ class BulkMergeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'frozen formula'):
                 execute_flavour_merge_into(source_flavour_id=301,target_flavour_id=302,actor_user_id=1,actor_role='Master',allow_active_mixes=True)
 
+    def test_cancelled_production_batch_is_not_an_active_merge_blocker(self):
+        from models.tvw_admin_repo import execute_flavour_merge_into
+        with base.flask_app.app_context():
+            db = get_db()
+            self.seed_duplicates(db)
+            db.execute('UPDATE mix_sessions SET completed_at=NULL WHERE id=1')
+            db.execute("INSERT INTO production_jobs(id,name,status) VALUES(1,'Cancelled QA','cancelled')")
+            db.execute('INSERT INTO production_job_recipes(id,production_job_id,recipe_id,recipe_version_id,target_bottle_size_ml,target_bottle_count,target_total_ml) VALUES(1,1,1,1,10,1,10)')
+            db.execute("INSERT INTO production_job_batches(production_job_id,production_job_recipe_id,guided_mix_session_id,recipe_id,recipe_version_id,target_ml,status) VALUES(1,1,1,1,1,10,'in_progress')")
+            db.commit()
+            self.assertTrue(service.duplicate_plan(db)[0]['issues'])
+            db.execute("UPDATE production_job_batches SET status='cancelled'")
+            db.commit()
+            self.assertFalse(service.duplicate_plan(db)[0]['issues'])
+            before = tuple(db.execute('SELECT * FROM mix_sessions WHERE id=1').fetchone())
+            execute_flavour_merge_into(source_flavour_id=301,target_flavour_id=302,actor_user_id=1,actor_role='Master')
+            self.assertEqual(tuple(db.execute('SELECT * FROM mix_sessions WHERE id=1').fetchone()),before)
+            self.assertEqual(db.execute('SELECT status FROM production_job_batches').fetchone()[0],'cancelled')
+
     def test_stale_preview_rejected_before_writes(self):
         with base.flask_app.app_context():
             db = get_db()
