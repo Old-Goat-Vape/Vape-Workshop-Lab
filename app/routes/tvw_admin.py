@@ -115,13 +115,15 @@ def review_flavour_request(request_id):
     page = max(1, request.args.get("page", 1, type=int))
     page_size = 20
     matches, total, total_pages, suggestions = [], 0, 1, False
+    approval = None
     if item["status"] == "pending":
+        approval = flavour_request_service.approval_options(item)
         matches, total, page, total_pages, suggestions = flavour_request_service.search_matches(
             item, search, page=page, page_size=page_size,
         )
     return render_template(
         "tvw_admin_flavour_request_detail.html", item=item, matches=matches, search=search,
-        total=total, page=page, total_pages=total_pages, suggestions=suggestions,
+        total=total, page=page, total_pages=total_pages, suggestions=suggestions, approval=approval,
         first_match=(page - 1) * page_size + 1, last_match=(page - 1) * page_size + len(matches),
         review_token=session["flavour_review_token"],
     )
