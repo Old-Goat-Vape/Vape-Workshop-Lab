@@ -41,14 +41,19 @@ class FlavourConsolidationTests(unittest.TestCase):
             db.commit()
         self._login(3, "Old Goat", "Old Goat")
 
-    def confirm(self):
+    def confirm(self, keep_id=None):
         preview = self.client.get(self.path)
         self.assertEqual(preview.status_code, 200)
         page = BeautifulSoup(preview.data, "html.parser")
         self.assertIn("Tasting tests", page.get_text())
         token = page.select_one('input[name="merge_token"]')["value"]
+        choices = page.select('input[name="keep_flavour_id"]')
+        self.assertEqual([choice["value"] for choice in choices], ["1", "2"])
+        default = next(choice["value"] for choice in choices if choice.has_attr("checked"))
+        self.assertEqual(default, "2")
         return self.client.post(self.path, data={
             "action": "execute_merge", "confirm_merge": "1", "merge_token": token,
+            "keep_flavour_id": default if keep_id is None else keep_id,
         }, follow_redirects=True)
 
     def test_merge_unifies_records_under_target_and_keeps_history(self):
@@ -92,6 +97,18 @@ class FlavourConsolidationTests(unittest.TestCase):
             "action": "preview", "file": (io.BytesIO(b"brand,flavour,quantity_ml\nTest,Vannila,99\n"), "stash.csv"),
         })
         self.assertIn(b"Saved quantity kept", preview.data)
+
+    def test_can_keep_either_entry_without_swapping_comparison(self):
+        self.seed()
+        self.assertEqual(self.confirm(keep_id="999").status_code, 400)
+        response = self.confirm(keep_id="1")
+        self.assertIn(b"Linked records are now under the kept flavour", response.data)
+        with base.flask_app.app_context():
+            db = get_db()
+            aliases = db.execute("SELECT id,merged_into_flavour_id FROM flavours ORDER BY id")
+            self.assertEqual([tuple(row) for row in aliases], [(1, None), (2, 1)])
+            recipe_item = db.execute("SELECT ingredient_id,amount_percent FROM recipe_items WHERE version_id=202").fetchone()
+            self.assertEqual(tuple(recipe_item), (101, 5))
 
     def test_conflicting_cost_overrides_stop_merge(self):
         self.seed()
