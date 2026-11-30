@@ -256,6 +256,7 @@ def flavour_merge_compare(source_id: int, target_id: int):
                 actor_user_id=int(session["user_id"]),
                 actor_role=str(role or ""),
                 reason=reason,
+                allow_active_mixes=request.form.get('allow_active_mixes') == '1',
             ))
             flash("Flavours merged. Linked records are now under the kept flavour.", "success")
         except ValueError as exc:
@@ -677,6 +678,7 @@ def flavour_merge_batch():
     from config.canonical_library_brands import canonical_library_brand
     from services.catalogue_cleanup_service import duplicate_plan, consolidate_groups
     manufacturer = canonical_library_brand(request.values.get('manufacturer', ''))
+    allow_active_mixes = request.values.get('allow_active_mixes') == '1'
     can_merge = can_perform_destructive_tvw_admin_actions(session.get('role'))
     if request.method == 'POST':
         if not can_merge:
@@ -687,13 +689,13 @@ def flavour_merge_batch():
         selected = request.form.getlist('group')
         if request.form.get('confirm') != '1' or not 1 <= len(selected) <= 25 or len(set(selected)) != len(selected):
             flash('Confirm the selection and choose one to 25 groups.', 'warning')
-            return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer))
+            return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer, allow_active_mixes='1' if allow_active_mixes else '0'))
         def apply():
             with transaction(immediate=True) as db:
-                plans = {p['fingerprint']: p for p in duplicate_plan(db)}
+                plans = {p['fingerprint']: p for p in duplicate_plan(db, allow_active_mixes=allow_active_mixes)}
                 if any(key not in plans for key in selected):
                     raise ValueError('Catalogue changed since preview; review a fresh plan.')
-                results = consolidate_groups(db, [plans[key] for key in selected], actor_user_id=int(session['user_id']), actor_role=session.get('role'), current_plans=list(plans.values()))
+                results = consolidate_groups(db, [plans[key] for key in selected], actor_user_id=int(session['user_id']), actor_role=session.get('role'), current_plans=list(plans.values()), allow_active_mixes=allow_active_mixes)
                 from services.flavor_recipe_analytics_service import recompute_recipe_analytics
                 recompute_recipe_analytics(apply=True, commit=False)
                 return results
@@ -702,12 +704,12 @@ def flavour_merge_batch():
             flash(f"Merged {sum(len(r['source_ids']) for r in results)} duplicate entries in {len(results)} groups. Linked data preserved.", 'success')
         except ValueError as exc:
             flash(str(exc), 'warning')
-        return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer))
-    plans = duplicate_plan(get_db())
+        return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer, allow_active_mixes='1' if allow_active_mixes else '0'))
+    plans = duplicate_plan(get_db(), allow_active_mixes=allow_active_mixes)
     if manufacturer:
         plans = [p for p in plans if p['brand'] == manufacturer]
     if 'flavour_batch_token' not in session:
         session['flavour_batch_token'] = secrets.token_urlsafe(32)
     return render_template('tvw_admin_merge_batch.html', plans=plans, manufacturer=manufacturer,
         manufacturers=tvw_admin_repo.list_flavour_manufacturers(), can_merge=can_merge,
-        batch_token=session['flavour_batch_token']), 200, {'Cache-Control': 'private, no-store'}
+        batch_token=session['flavour_batch_token'], allow_active_mixes=allow_active_mixes), 200, {'Cache-Control': 'private, no-store'}

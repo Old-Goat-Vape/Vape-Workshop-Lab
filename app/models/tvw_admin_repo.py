@@ -418,6 +418,7 @@ def execute_flavour_merge_into(
     actor_user_id: int,
     actor_role: str,
     reason: str = "",
+    allow_active_mixes: bool = False,
 ) -> dict[str, Any]:
     """Consolidate the pair atomically through the catalogue cleanup service."""
     from models.recipes_repo import transaction
@@ -427,7 +428,7 @@ def execute_flavour_merge_into(
     with transaction(immediate=True) as db:
         result = merge_pair(
             db, source_id=source_flavour_id, target_id=target_flavour_id,
-            actor_user_id=actor_user_id, actor_role=actor_role, reason=reason,
+            actor_user_id=actor_user_id, actor_role=actor_role, reason=reason, allow_active_mixes=allow_active_mixes,
         )
         if result["ingredient_changed"]:
             recompute_recipe_analytics(apply=True, commit=False)
