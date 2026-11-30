@@ -241,11 +241,16 @@ def flavour_merge_compare(source_id: int, target_id: int):
             flash("Confirm both entries are the same flavour before merging.", "warning")
             return redirect(url_for(".flavour_merge_compare", source_id=source_id, target_id=target_id))
 
+        selected = request.form.get("keep_flavour_id", str(target_id))
+        if selected not in {str(source_id), str(target_id)}:
+            abort(400)
+        retire_id, keep_id = (target_id, source_id) if selected == str(source_id) else (source_id, target_id)
+
         reason = (request.form.get("reason") or "").strip()[:500]
         try:
             sqlite_retry(lambda: tvw_admin_repo.execute_flavour_merge_into(
-                source_flavour_id=source_id,
-                target_flavour_id=target_id,
+                source_flavour_id=retire_id,
+                target_flavour_id=keep_id,
                 actor_user_id=int(session["user_id"]),
                 actor_role=str(role or ""),
                 reason=reason,
