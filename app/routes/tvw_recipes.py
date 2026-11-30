@@ -1092,7 +1092,8 @@ def tvw_flavours():
     in_stash = request.args.get('in_stash') == '1'
     lab_linked = holdings_bridge_service.is_old_goat_user(user_id=session.get('user_id'),role=session.get('role'),username=session.get('username'))
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     sort_by = (request.args.get("sort_by") or "name").strip().lower()
     sort_dir = (request.args.get("sort_dir") or "asc").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
