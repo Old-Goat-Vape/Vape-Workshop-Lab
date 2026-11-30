@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 from config.canonical_library_brands import normalize_flavor_identity_name
-from config.catalogue_identity import canonical_item, visible_flavour_sql
+from config.catalogue_identity import canonical_item, recipe_flavour_sql, visible_flavour_sql
 from config.catalogue_product_policy import recipe_product_allowed
 from db import get_db
 from models import inventory_repo, recipes_repo, tvw_admin_repo
@@ -58,10 +58,14 @@ def submit(requester_id, brand, name, product_url, *, commit=True):
         result = db.execute(
             """
             INSERT INTO flavour_requests (requester_id, brand, name, product_url, identity_key)
-            VALUES (?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+                SELECT 1 FROM flavour_requests
+                WHERE status = 'pending' AND tvw_catalogue_key(brand, name, 'Flavor') = ?
+            )
             ON CONFLICT(identity_key) WHERE status = 'pending' DO NOTHING
             """,
-            (requester_id, brand, name, product_url, key),
+            (requester_id, brand, name, product_url, key, key),
         )
         return result.rowcount == 1
 
@@ -93,16 +97,58 @@ def fetch(request_id):
     return get_db().execute("SELECT * FROM flavour_requests WHERE id = ?", (request_id,)).fetchone()
 
 
+_REFERENCE_MATCH = """(
+    tvw_catalogue_key(fr.brand, fr.name, fr.category) = :exact_key
+    OR (fr.brand = :exact_brand COLLATE NOCASE AND fr.name = :exact_name COLLATE NOCASE)
+)"""
+_EXACT_MATCH = f"""(
+    tvw_catalogue_key(f.brand, f.canonical_name, f.category) = :exact_key
+    OR EXISTS (
+        SELECT 1 FROM flavor_reference fr
+        WHERE fr.id = f.source_flavor_ref_id AND {_REFERENCE_MATCH}
+    )
+)"""
+
+
+def _identity_params(item):
+    brand, name, key = canonical_item(item["brand"], item["name"])
+    return {"exact_brand": brand, "exact_name": name, "exact_key": key}
+
+
+def approval_options(item):
+    """Identify existing catalogue entries and references before creating anything."""
+    db = get_db()
+    params = _identity_params(item)
+    entries = db.execute(f"""
+        SELECT f.id, f.brand, f.canonical_name, ({visible_flavour_sql('f')}) AS can_match
+        FROM flavours f WHERE {_EXACT_MATCH}
+        ORDER BY can_match DESC, f.id
+    """, params).fetchall()
+    references = db.execute(f"""
+        SELECT fr.id, COALESCE(fr.active, 1) = 1 AND COALESCE(fr.is_nicotine, 0) = 0
+               AND {recipe_flavour_sql('fr')} AS can_reuse
+        FROM flavor_reference fr WHERE {_REFERENCE_MATCH}
+        ORDER BY can_reuse DESC, (COALESCE(fr.price_per_ml, 0) > 0) DESC, fr.id
+    """, params).fetchall()
+    reusable = references[0]["id"] if references and references[0]["can_reuse"] and not entries else None
+    return {
+        "entries": entries,
+        "references": references,
+        "reference_id": reusable,
+        "can_add": not entries and (not references or reusable is not None),
+        "has_visible_match": any(row["can_match"] for row in entries),
+    }
+
+
 def search_matches(item, search, *, page, page_size):
     """Search all eligible catalogue rows and prioritize the requested identity."""
-    _, _, requested_key = canonical_item(item["brand"], item["name"])
     params = {
-        "exact_key": requested_key,
+        **_identity_params(item),
         "search": search,
         "include_exact": search.casefold() == item["name"].casefold(),
         "fuzzy": 0,
     }
-    identity = "tvw_catalogue_key(f.brand, f.canonical_name, f.category) = :exact_key"
+    identity = _EXACT_MATCH
     score = "tvw_flavour_search_score(f.brand, f.canonical_name, :search, :fuzzy)"
     matching = f"""
         FROM flavours f
@@ -130,26 +176,19 @@ def search_matches(item, search, *, page, page_size):
 
 
 def _create_flavour(db, request):
-    brand, name, key = canonical_item(request["brand"], request["name"])
+    brand, name, _ = canonical_item(request["brand"], request["name"])
     if not recipe_product_allowed(brand, name, "Flavor"):
         raise ValueError("Only flavour concentrates can be added to the flavour catalogue.")
 
-    duplicate = db.execute(
-        """
-        SELECT 1 FROM flavours
-        WHERE tvw_catalogue_key(brand, canonical_name, category) = ?
-        UNION ALL
-        SELECT 1 FROM flavor_reference
-        WHERE tvw_catalogue_key(brand, name, category) = ?
-           OR (brand = ? COLLATE NOCASE AND name = ? COLLATE NOCASE)
-        LIMIT 1
-        """,
-        (key, key, brand, name),
-    ).fetchone()
-    if duplicate:
-        raise ValueError("This identity is already in the catalogue. Match it to the existing entry or review it in Flavour Moderation.")
+    options = approval_options(request)
+    if not options["can_add"]:
+        if options["has_visible_match"]:
+            raise ValueError("This identity is already in the catalogue. Select the exact match below.")
+        raise ValueError("An existing entry blocks approval. Review the details below before adding this flavour.")
 
-    reference_id = inventory_repo.insert_reference(brand=brand, name=name, category="Flavor")
+    reference_id = options["reference_id"]
+    if reference_id is None:
+        reference_id = inventory_repo.insert_reference(brand=brand, name=name, category="Flavor")
     return db.execute(
         """
         INSERT INTO flavours (

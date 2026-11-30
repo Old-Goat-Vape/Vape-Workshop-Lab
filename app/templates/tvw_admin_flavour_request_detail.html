@@ -12,6 +12,24 @@
   {% endif %}
 
   {% if item.status == 'pending' %}
+  {% if approval.has_visible_match %}
+    <p class="alert alert-info">An exact catalogue entry already exists. <a href="{{ url_for('tvw_admin.review_flavour_request', request_id=item.id) }}">Show the exact match</a>.</p>
+  {% elif approval.entries %}
+    <div class="alert alert-warning">
+      An existing catalogue entry needs moderation before it can be matched.
+      <ul class="mb-0">
+        {% for flavour in approval.entries %}
+          <li><a href="{{ url_for('tvw_admin.flavour_moderation', search=flavour.canonical_name) }}">{{ flavour.brand }} · {{ flavour.canonical_name }} (#{{ flavour.id }})</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% elif approval.reference_id %}
+    <p class="alert alert-info">Ingredient reference #{{ approval.reference_id }} already exists. Approval will use it for the new catalogue entry.</p>
+  {% elif approval.references %}
+    <p class="alert alert-warning">Existing ingredient reference{% if approval.references|length > 1 %}s{% endif %}
+      {% for reference in approval.references %}#{{ reference.id }}{% if not loop.last %}, {% endif %}{% endfor %}
+      must be reviewed in the Lab before it can be used.</p>
+  {% endif %}
   <section class="card card-body mb-3">
     <h3 class="h6">Match an existing flavour</h3>
     <form class="mb-3 d-flex flex-wrap align-items-end gap-2" method="get">
@@ -61,7 +79,9 @@
   </section>
   <form method="post" class="d-flex flex-wrap gap-2">
     <input type="hidden" name="review_token" value="{{ review_token }}">
-    <button class="btn btn-warning" name="action" value="add">Approve and add to catalogue</button>
+    {% if approval.can_add %}
+      <button class="btn btn-warning" name="action" value="add">{{ 'Approve using existing reference' if approval.reference_id else 'Approve and add to catalogue' }}</button>
+    {% endif %}
     <button class="btn btn-outline-danger" name="action" value="decline">Decline request</button>
   </form>
   {% else %}

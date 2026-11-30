@@ -127,3 +127,53 @@ class FlavourRequestTests(unittest.TestCase):
         empty = self.client.get(path, query_string={"search": "watermelon"})
         self.assertIn(b"No visible catalogue flavours", empty.data)
         self.assertIn(b"No flavour requests awaiting review", self.review(1, "match", flavour_id=100).data)
+
+    def test_approve_reuses_an_existing_silverline_reference_without_a_catalogue_row(self):
+        self.assertIn(b"Flavour request sent", self.submit(brand="CAP", name="Cinnamon Sugar (Silverline)").data)
+        with fixtures.flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO flavor_reference(id,brand,name,category,active) VALUES(555,'CAP (SL)','Cinnamon Sugar','Flavor',1)")
+            db.commit()
+            reference_count = db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0]
+            db.execute("UPDATE flavour_requests SET identity_key = 'legacy-silverline-key' WHERE id = 1")
+            db.commit()
+
+        duplicate = self.submit(brand="CAP (SL)", name="Cinnamon Sugar")
+        self.assertIn(b"already awaiting review", duplicate.data)
+        self.login(2, "Old Goat", "Old Goat")
+        page = self.client.get(self.queue_path + "/1")
+        self.assertIn(b"Ingredient reference #555 already exists", page.data)
+        self.assertIn(b"Approve using existing reference", page.data)
+        self.assertIn(b"No flavour requests awaiting review", self.review(1, "add").data)
+        with fixtures.flask_app.app_context():
+            db = get_db()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0], reference_count)
+            row = db.execute("""SELECT f.brand, f.canonical_name, f.source_flavor_ref_id, r.status
+                FROM flavour_requests r JOIN flavours f ON f.id = r.flavour_id""").fetchone()
+            self.assertEqual(tuple(row), ("CAP (SL)", "Cinnamon Sugar", 555, "added"))
+
+    def test_reference_identity_exposes_linked_match_and_hidden_row_stays_moderated(self):
+        self.assertIn(b"Flavour request sent", self.submit(brand="CAP", name="Cinnamon Sugar (Silverline)").data)
+        with fixtures.flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO flavor_reference(id,brand,name,category,active) VALUES(555,'CAP (SL)','Cinnamon Sugar','Flavor',1)")
+            db.execute("""INSERT INTO flavours(id,brand,canonical_name,category,source_flavor_ref_id,is_hidden)
+                VALUES(556,'CAP (SL)','Legacy Display Label','Flavor',555,1)""")
+            db.commit()
+
+        self.login(2, "Old Goat", "Old Goat")
+        hidden = BeautifulSoup(self.client.get(self.queue_path + "/1").data, "html.parser")
+        self.assertIsNone(hidden.select_one('button[value="add"]'))
+        self.assertIsNone(hidden.select_one('input[value="556"]'))
+        self.assertIn("needs moderation", hidden.get_text(" ", strip=True))
+        self.assertIn("Legacy Display Label", hidden.get_text(" ", strip=True))
+        self.assertIn(b"An existing entry blocks approval", self.review(1, "add").data)
+        with fixtures.flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE flavours SET is_hidden=0 WHERE id=556")
+            db.commit()
+        visible = BeautifulSoup(self.client.get(self.queue_path + "/1").data, "html.parser")
+        exact = visible.select_one('input[name="flavour_id"][value="556"]')
+        self.assertIn("Exact match", exact.parent.get_text(" ", strip=True))
+        self.assertIsNone(visible.select_one('button[value="add"]'))
+        self.assertIn(b"No flavour requests awaiting review", self.review(1, "match", flavour_id=556).data)
