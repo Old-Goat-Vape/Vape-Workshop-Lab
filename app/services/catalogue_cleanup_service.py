@@ -268,6 +268,28 @@ def consolidate_group(db, plan, *, actor_user_id, actor_role):
         raise ValueError("Catalogue changed since preview; generate a fresh plan.")
     if current["issues"]:
         raise ValueError("; ".join(current["issues"]))
+    return _consolidate_validated_group(db, current, actor_user_id=actor_user_id, actor_role=actor_role)
+
+
+def consolidate_groups(db, plans, *, actor_user_id, actor_role, current_plans=None):
+    """Validate the whole selection against one snapshot before modifying any group."""
+    if not plans or len(plans) > 25:
+        raise ValueError("Select between one and 25 groups per batch.")
+    current = {p['identity']: p for p in (duplicate_plan(db) if current_plans is None else current_plans)}
+    validated = []
+    seen = set()
+    for plan in plans:
+        item = current.get(plan['identity'])
+        if plan['identity'] in seen or not item or item['fingerprint'] != plan['fingerprint']:
+            raise ValueError("Catalogue changed since preview; generate a fresh plan.")
+        if item['issues']:
+            raise ValueError('; '.join(item['issues']))
+        seen.add(plan['identity'])
+        validated.append(item)
+    return [_consolidate_validated_group(db, p, actor_user_id=actor_user_id, actor_role=actor_role) for p in validated]
+
+
+def _consolidate_validated_group(db, current, *, actor_user_id, actor_role):
     target_id = current["target_id"]
     target = next(r for r in current["rows"] if r["id"] == target_id)
     _merge_entries(db, current["rows"], target, actor_user_id=actor_user_id, reason="Exact identity catalogue cleanup")

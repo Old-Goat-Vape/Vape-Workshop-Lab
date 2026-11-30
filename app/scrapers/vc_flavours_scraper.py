@@ -393,19 +393,7 @@ def find_existing_reference(
     if identity_index is not None:
         return identity_index.get(target_key)
 
-    rows = db.execute(
-        """
-        SELECT *
-        FROM flavor_reference
-        WHERE active = 1
-        """,
-    ).fetchall()
-    for r in rows:
-        d = dict(r)
-        rk = flavor_identity_match_key(str(d.get("brand") or ""), str(d.get("name") or ""))
-        if rk == target_key:
-            return d
-    return None
+    return build_identity_index(db).get(target_key)
 
 
 def build_identity_index(db) -> Dict[str, Dict[str, Any]]:
@@ -424,6 +412,12 @@ def build_identity_index(db) -> Dict[str, Dict[str, Any]]:
         key = flavor_identity_match_key(str(d.get("brand") or ""), str(d.get("name") or ""))
         if key and key not in index:
             index[key] = d
+    from config.catalogue_identity import merged_identity_targets
+    by_id = {int(r['id']): dict(r) for r in rows}
+    import json
+    for key, (_, reference_id) in merged_identity_targets(db).items():
+        _, brand, name = json.loads(key)
+        index[(brand, name)] = by_id[reference_id]
     return index
 
 
