@@ -34,6 +34,8 @@ def _identity_index(conn, table):
         key = canonical_item(row['brand'], row[name_column], row['category'])[2]
         if key is not None:
             result.setdefault(key, int(row['id']))
+    from config.catalogue_identity import merged_identity_targets
+    result.update({key: ids[1 if table == 'flavor_reference' else 0] for key, ids in merged_identity_targets(conn).items()})
     return result
 
 
@@ -235,6 +237,9 @@ def sync_flavours(source_db: str, target_db: str, limit: int | None = None) -> d
 
         flavour_id = catalogue_index.get(identity)
         if flavour_id is not None:
+            kept = dst.execute('SELECT brand,canonical_name,category FROM flavours WHERE id=?', (flavour_id,)).fetchone()
+            canonical_brand, kept_name, _ = canonical_item(kept['brand'], kept['canonical_name'], kept['category'])
+            normalized_name = normalize_flavor_identity_name(kept_name)
             dst.execute(
                 """
                 UPDATE flavours
