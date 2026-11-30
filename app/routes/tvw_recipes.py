@@ -1249,6 +1249,32 @@ def tvw_flavour_testing(flavour_id,test_id=None,action=None):
     return redirect(url_for('tvw_recipes.tvw_flavour_detail',flavour_id=flavour_id,return_to=browse.library_return(request.form.get('return_to','')))+'#tasting-tests')
 
 
+@tvw_recipes_bp.get("/recipes/export.csv")
+@login_required
+def tvw_export_recipes():
+    from services import member_csv_export_service as exports
+
+    file = exports.csv_file(exports.RECIPE_COLUMNS, exports.recipe_rows(int(session["user_id"])))
+    return _member_csv_download(file, "tvw-recipes.csv")
+
+
+@tvw_recipes_bp.get("/flavours/export.csv")
+@login_required
+def tvw_export_flavours():
+    from services import member_csv_export_service as exports
+
+    rows = exports.flavour_rows(
+        user_id=int(session["user_id"]), role=session.get("role"), username=session.get("username"),
+    )
+    return _member_csv_download(exports.csv_file(exports.FLAVOUR_COLUMNS, rows), "tvw-flavours.csv")
+
+
+def _member_csv_download(file, filename):
+    response = send_file(file, mimetype="text/csv", as_attachment=True, download_name=filename)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @tvw_recipes_bp.route("/imports", methods=["GET", "POST"])
 @login_required
 def tvw_member_import():
