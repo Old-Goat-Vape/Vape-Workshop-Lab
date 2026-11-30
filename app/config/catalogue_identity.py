@@ -14,7 +14,7 @@ from config.reference_category_infer import normalize_category_label
 # https://capellaflavors.com/products/27-fish (SilverLine)
 _VERIFIED_SILVERLINE = {"27 fish", "27 bears"}
 _SERIES_SUFFIX = re.compile(
-    r"\s*(?:\(\s*(sl|es)\s*\)|(silver\s*line|euro\s*series)|\b(sl|es))\s*$", re.I
+    r"\s*(?:\(\s*(sl|es|silver\s*line|euro\s*series)\s*\)|(silver\s*line|euro\s*series)|\b(sl|es))\s*$", re.I
 )
 
 

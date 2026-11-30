@@ -58,10 +58,14 @@ def submit(requester_id, brand, name, product_url, *, commit=True):
         result = db.execute(
             """
             INSERT INTO flavour_requests (requester_id, brand, name, product_url, identity_key)
-            VALUES (?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+                SELECT 1 FROM flavour_requests
+                WHERE status = 'pending' AND tvw_catalogue_key(brand, name, 'Flavor') = ?
+            )
             ON CONFLICT(identity_key) WHERE status = 'pending' DO NOTHING
             """,
-            (requester_id, brand, name, product_url, key),
+            (requester_id, brand, name, product_url, key, key),
         )
         return result.rowcount == 1
 

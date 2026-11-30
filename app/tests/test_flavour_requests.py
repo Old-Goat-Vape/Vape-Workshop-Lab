@@ -135,7 +135,11 @@ class FlavourRequestTests(unittest.TestCase):
             db.execute("INSERT INTO flavor_reference(id,brand,name,category,active) VALUES(555,'CAP (SL)','Cinnamon Sugar','Flavor',1)")
             db.commit()
             reference_count = db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0]
+            db.execute("UPDATE flavour_requests SET identity_key = 'legacy-silverline-key' WHERE id = 1")
+            db.commit()
 
+        duplicate = self.submit(brand="CAP (SL)", name="Cinnamon Sugar")
+        self.assertIn(b"already awaiting review", duplicate.data)
         self.login(2, "Old Goat", "Old Goat")
         page = self.client.get(self.queue_path + "/1")
         self.assertIn(b"Ingredient reference #555 already exists", page.data)
