@@ -394,11 +394,19 @@ def tvw_guided_mix_session(session_id: int):
                 flash("This mix session is unavailable.", "warning")
                 return redirect(url_for("tvw_recipes.tvw_my_mixes"))
         with guided_mix_perf_span("session-page-render", session_id=int(session_id)):
+            from services.sensory_profile_service import personal_contributions
+
+            contributions = personal_contributions(uid, (
+                (step.get("payload") or {}).get("ingredient_id")
+                for step in bundle.get("steps", ())
+                if step.get("step_type") == "add_ingredient"
+            ))
             html = render_template(
                 "tvw_guided_mix_session.html",
                 session_id=session_id,
                 bundle=bundle,
                 recipe=recipe,
+                personal_contributions_by_ref=contributions,
             )
         span["html_bytes"] = len(html.encode("utf-8")) if isinstance(html, str) else 0
         log_guided_mix_stage(
@@ -1178,6 +1186,7 @@ def tvw_flavour_detail(flavour_id: int):
         flavour_id=flavour_id,
     )
     from services import flavour_browse_service as browse, flavour_testing_service as tasting
+    from services import sensory_profile_service as sensory
     cost_info = None
     if can_access_private_costs(session.get('username'),session.get('role')):
         from db import get_db
@@ -1199,6 +1208,7 @@ def tvw_flavour_detail(flavour_id: int):
         tasting_error=getattr(g,'tasting_error',None),tasting_form=getattr(g,'tasting_form',{}),tasting_test_id=getattr(g,'tasting_test_id',None),
         notes=notes,
         reviews=reviews,
+        sensory=sensory,
         expert_reviews=expert_reviews.for_flavour(flavour_id),
         review_knowledge=review_knowledge([flavour_id]),
         insights=insights,
@@ -1248,7 +1258,8 @@ def tvw_flavour_testing(flavour_id,test_id=None,action=None):
         # Preserve submitted values in the owner-only page rather than losing a tasting.
         from flask import g
         g.tasting_error=str(error)
-        g.tasting_form=request.form.to_dict()
+        from services.sensory_profile_service import form_values
+        g.tasting_form=form_values(request.form)
         g.tasting_test_id=test_id
         return tvw_flavour_detail(flavour_id),400
     flash('Snapshot posted as a community note.' if action=='share' else 'Your private tasting record was saved.','success')

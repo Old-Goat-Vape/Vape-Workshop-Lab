@@ -934,7 +934,13 @@ def recipe_builder_flavour_usage(reference_id):
     if usage is None:
         return jsonify(status="error", message="Flavour not available."), 404
     from services.flavour_review_knowledge_service import for_reference
-    response = jsonify(status="success", usage=usage, knowledge=for_reference(reference_id))
+    from services.sensory_profile_service import personal_contributions
+    response = jsonify(
+        status="success",
+        usage=usage,
+        knowledge=for_reference(reference_id),
+        personal_contribution=personal_contributions(session.get("user_id"), [reference_id]).get(reference_id),
+    )
     # Refresh on selection while the importer adds recipes; no stale catalogue hint.
     response.headers["Cache-Control"] = "no-store"
     return response, 200

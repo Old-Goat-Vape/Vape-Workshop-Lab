@@ -35,6 +35,8 @@ def run_startup_migrations() -> dict:
     db.executescript(flavour_notebook_schema)
     from services.flavour_testing_service import SCHEMA as tasting_schema
     db.executescript(tasting_schema)
+    _add_column_if_missing("flavour_tasting_observations", "tasted_on", "TEXT")
+    _add_column_if_missing("flavour_tasting_observations", "sensory_json", "TEXT NOT NULL DEFAULT '{}'")
 
     from services.purchase_purpose_service import SCHEMA as purchase_schema
     db.executescript(purchase_schema)
