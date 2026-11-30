@@ -1182,7 +1182,13 @@ def tvw_flavour_detail(flavour_id: int):
     if can_access_private_costs(session.get('username'),session.get('role')):
         from db import get_db
         row = get_db().execute('SELECT price_per_ml FROM flavor_reference WHERE id=?',(flavour.get('source_flavor_ref_id'),)).fetchone()
-        cost_info = dict(price_per_ml=row['price_per_ml'] if row else None)
+        source_prices = get_db().execute("""
+            SELECT DISTINCT fr.id, fr.brand, fr.name, fr.price_per_ml, fr.source
+            FROM flavours old JOIN flavor_reference fr ON fr.id = old.source_flavor_ref_id
+            WHERE old.merged_into_flavour_id = ? AND fr.id != ?
+            ORDER BY fr.brand, fr.name, fr.id
+        """, (flavour_id, flavour.get('source_flavor_ref_id'))).fetchall()
+        cost_info = dict(price_per_ml=row['price_per_ml'] if row else None, source_prices=source_prices)
     from flask import g
     return render_template(
         "tvw_flavour_detail.html",

@@ -210,8 +210,13 @@ def flavour_merge_pick():
                 target_id=int(tgt_raw),
             )
         )
+    source = tvw_admin_repo.fetch_flavour_identity_bundle(int(src_raw)) if src_raw.isdigit() else None
+    search = request.args.get("search", "").strip()[:160] or (source["canonical_name"] if source else "")
     return render_template(
         "tvw_admin_flavour_merge_pick.html",
+        source=source,
+        search=search,
+        candidates=tvw_admin_repo.search_flavour_merge_targets(source, search) if source else [],
         can_merge=can_perform_destructive_tvw_admin_actions(session.get("role")),
     )
 
@@ -228,32 +233,24 @@ def flavour_merge_compare(source_id: int, target_id: int):
             return redirect(
                 url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
             )
-        action = (request.form.get("action") or "").strip().lower()
-        reason = (request.form.get("reason") or "").strip()
+        token = request.form.get("merge_token", "").encode()
+        expected = session.get("flavour_merge_token", "").encode()
+        if not expected or not secrets.compare_digest(token, expected):
+            abort(403)
+        if request.form.get("action") != "execute_merge" or request.form.get("confirm_merge") != "1":
+            flash("Confirm both entries are the same flavour before merging.", "warning")
+            return redirect(url_for(".flavour_merge_compare", source_id=source_id, target_id=target_id))
+
+        reason = (request.form.get("reason") or "").strip()[:500]
         try:
-            if action == "execute_merge":
-                tvw_admin_repo.execute_flavour_merge_into(
-                    source_flavour_id=source_id,
-                    target_flavour_id=target_id,
-                    actor_user_id=int(session.get("user_id") or 0),
-                    actor_role=str(role or ""),
-                    reason=reason,
-                )
-                flash("Full flavour merge completed. Source row kept as merged alias (not deleted).", "success")
-            elif action == "merge_pointer_only":
-                tvw_admin_repo.set_flavour_merge_pointer_only(
-                    source_flavour_id=source_id,
-                    target_flavour_id=target_id,
-                    actor_user_id=int(session.get("user_id") or 0),
-                    actor_role=str(role or ""),
-                    reason=reason,
-                )
-                flash("Pointer-only merge recorded (notes/reviews moved; no recipe/stash on source).", "success")
-            else:
-                flash("Unknown merge action.", "warning")
-                return redirect(
-                    url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
-                )
+            sqlite_retry(lambda: tvw_admin_repo.execute_flavour_merge_into(
+                source_flavour_id=source_id,
+                target_flavour_id=target_id,
+                actor_user_id=int(session["user_id"]),
+                actor_role=str(role or ""),
+                reason=reason,
+            ))
+            flash("Flavours merged. Linked records are now under the kept flavour.", "success")
         except ValueError as exc:
             flash(str(exc), "warning")
             return redirect(
@@ -265,8 +262,11 @@ def flavour_merge_compare(source_id: int, target_id: int):
     tgt = tvw_admin_repo.fetch_flavour_identity_bundle(target_id)
     if not src or not tgt:
         abort(404)
+    if "flavour_merge_token" not in session:
+        session["flavour_merge_token"] = secrets.token_urlsafe(32)
     return render_template(
         "tvw_admin_flavour_merge.html",
+        merge_token=session["flavour_merge_token"],
         source=src,
         target=tgt,
         can_merge=can_merge,
