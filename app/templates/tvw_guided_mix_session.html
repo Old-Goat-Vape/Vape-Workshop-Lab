@@ -170,6 +170,7 @@
       <p class="tvw-ws-pct" id="focusPctWrap"><span id="focusPct"></span></p>
 
       <p class="tvw-ws-face-why" id="focusWhy"></p>
+      <p class="tvw-ws-face-why" id="focusPersonalContribution" hidden></p>
 
       <p class="tvw-ws-goat-inline" id="goatLine"></p>
 
@@ -262,6 +263,7 @@
 </div>
 
 <script type="application/json" id="guidedSessionBundle">{{ bundle|tojson }}</script>
+<script type="application/json" id="guidedPersonalContributions">{{ personal_contributions_by_ref|default({})|tojson }}</script>
 
 <script src="{{ url_for('static', filename='policy_feedback.js') }}"></script>
 
@@ -333,6 +335,8 @@
   const focusBrand = document.getElementById("focusBrand");
 
   const focusWhy = document.getElementById("focusWhy");
+  const focusPersonalContribution = document.getElementById("focusPersonalContribution");
+  const personalContributions = JSON.parse(document.getElementById("guidedPersonalContributions").textContent);
 
   const pourEquivBlock = document.getElementById("pourEquivBlock");
 
@@ -2308,6 +2312,8 @@
     const isTarePhase = stepType === "tare";
 
     const isPourPhase = stepType === "add_ingredient";
+    focusPersonalContribution.textContent = isPourPhase ? personalContributions[displayP.ingredient_id] || "" : "";
+    focusPersonalContribution.hidden = !focusPersonalContribution.textContent;
 
     const isIngredientFlow = isTarePhase || isPourPhase;
 
