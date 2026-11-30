@@ -44,7 +44,8 @@ def dashboard():
 def flavour_moderation():
     _require_tvw_admin()
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     status = (request.args.get("status") or "").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
     page = int(page_raw) if page_raw.isdigit() else 1
@@ -169,7 +170,8 @@ def update_flavour(flavour_id: int):
 def flavour_identity_cleanup():
     _require_tvw_admin()
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     view = (request.args.get("view") or "").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
     page = int(page_raw) if page_raw.isdigit() else 1

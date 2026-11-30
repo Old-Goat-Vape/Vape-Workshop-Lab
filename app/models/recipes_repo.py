@@ -748,7 +748,7 @@ def fetch_tvw_flavours(
     where = [visible_flavour_sql("f")]
     params: list[Any] = []
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
     if profile in PROFILES:
         if profile == 'Fruit':
@@ -866,7 +866,7 @@ def fetch_tvw_flavour_manufacturers(*, limit: int = 1000) -> list[str]:
     db = get_db()
     rows = db.execute(
         f"""
-        SELECT DISTINCT TRIM(COALESCE(brand, '')) AS brand
+        SELECT DISTINCT tvw_manufacturer(brand) AS brand
         FROM flavours f
         WHERE COALESCE(brand, '') != ''
           AND {visible_flavour_sql("f")}

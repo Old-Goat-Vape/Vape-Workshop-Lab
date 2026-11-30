@@ -99,7 +99,7 @@ def list_flavour_moderation_rows(
         like = f"%{search}%"
         params.extend([like, like])
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
     if status == "hidden":
         where.append("COALESCE(f.is_hidden, 0) = 1")
@@ -136,7 +136,7 @@ def list_flavour_manufacturers(*, limit: int = 2000) -> list[str]:
     db = get_db()
     rows = db.execute(
         """
-        SELECT DISTINCT TRIM(COALESCE(brand, '')) AS brand
+        SELECT DISTINCT tvw_manufacturer(brand) AS brand
         FROM flavours
         WHERE COALESCE(brand, '') != ''
         ORDER BY LOWER(brand) ASC
@@ -169,7 +169,7 @@ def list_flavour_identity_cleanup_rows(
         like = f"%{search}%"
         params.extend([like, like])
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
 
     view = (view or "").strip().lower()
