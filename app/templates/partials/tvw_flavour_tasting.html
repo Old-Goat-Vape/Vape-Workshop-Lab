@@ -1,6 +1,6 @@
 {% macro descriptor_checkbox(prefix, key, label, values) %}
 <div class="form-check">
-  <input class="form-check-input" id="{{ prefix }}-{{ key }}" type="checkbox" name="descriptor_ids" value="{{ key }}"{% if key in values.get('descriptor_ids', []) %} checked{% endif %}>
+  <input class="form-check-input" id="{{ prefix }}-{{ key }}" type="checkbox" name="descriptor_ids" value="{{ key }}" data-descriptor-label="{{ label }}"{% if key in values.get('descriptor_ids', []) %} checked{% endif %}>
   <label class="form-check-label" for="{{ prefix }}-{{ key }}">{{ label }}</label>
 </div>
 {% endmacro %}
@@ -25,7 +25,7 @@
 <div class="col-12"><label class="form-label" for="{{ prefix }}-impressions">Flavour impressions</label><textarea class="form-control" id="{{ prefix }}-impressions" name="impressions" maxlength="5000" rows="3" placeholder="What came through? What changed? Any off notes?">{{ values.get('impressions','') }}</textarea></div>
 </div>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>
-  <summary class="fw-semibold">TVW Sensory Lab — Flavour Wheel <span class="badge text-bg-warning">BETA</span> (optional)</summary>
+  <summary class="fw-semibold">TVW Sensory Lab — Flavour Wheel <span class="badge text-bg-warning">BETA 0.2</span> (optional)</summary>
   {% set children = sensory.descriptor_children() %}
   <div class="mt-2" data-sensory-wheel>
     <p class="text-secondary small">Explore the families and select the characteristics you observed. You can choose notes from multiple families. This beta vocabulary will evolve with community feedback. Your observations remain private unless you explicitly share a snapshot.</p>
@@ -75,6 +75,40 @@
         <p class="small text-secondary" data-sensory-empty hidden>No matching descriptors. You can record an unlisted characteristic in your flavour impressions.</p>
       </div>
     </div>
+    <input type="hidden" name="descriptor_details_json" data-descriptor-details value="{{ values.get('descriptor_details', {})|tojson|forceescape }}">
+    <section class="border rounded p-3 mt-3" data-descriptor-editor hidden>
+      <h3 class="h6">Selected characteristics — optional details</h3>
+      <p class="small text-secondary">Record the perceived intensity and character of each selected note independently. Every note has access to the same modifier library. These details are not overall sweetness, potency, or a safety assessment.</p>
+      <p class="small text-secondary" data-descriptor-editor-empty>Select a descriptor above to add its details.</p>
+      <div data-descriptor-editor-list></div>
+      <template data-descriptor-editor-template>
+        <details class="border rounded p-2 mb-2">
+          <summary class="fw-semibold" data-editor-title></summary>
+          <div class="mt-2">
+            <label class="form-label d-block">Perceived intensity
+              <select class="form-select form-select-sm" data-editor-intensity>
+                <option value="">Not rated</option>
+                {% for level, label in sensory.DESCRIPTOR_INTENSITY.items() %}<option value="{{ level }}">{{ label }}</option>{% endfor %}
+              </select>
+            </label>
+            <details>
+              <summary>Character modifiers</summary>
+              <div class="row g-2 mt-1">
+                {% for group, modifiers in sensory.MODIFIER_GROUPS %}
+                <fieldset class="col-sm-6">
+                  <legend class="small fw-semibold">{{ group }}</legend>
+                  {% for key, label in modifiers %}
+                  <label class="d-block small"><input class="form-check-input me-1" type="checkbox" value="{{ key }}" data-editor-modifier> {{ label }}</label>
+                  {% endfor %}
+                </fieldset>
+                {% endfor %}
+              </div>
+            </details>
+          </div>
+        </details>
+      </template>
+    </section>
+    <noscript><p class="small text-secondary">JavaScript is needed to edit individual descriptor details. Saved details remain attached to selected descriptors.</p></noscript>
     <p class="small mt-2 mb-0"><a href="{{ url_for('tvw_recipes.sensory_suggestions') }}" target="_blank" rel="noopener">Suggest a missing descriptor or view your suggestions (opens a new tab)</a>. Keep unlisted characteristics in your private impressions while awaiting review.</p>
   </div>
 </details>
@@ -130,6 +164,8 @@
 {% for tasting in test.observations %}<div class="border-top border-secondary py-3"><strong>Day {{ tasting.age_days }} · {{ test_strengths[tasting.strength] }}</strong><p class="mt-2 mb-1" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ tasting.impressions or 'No written impressions.' }}</p>
 {% if tasting.tasted_on %}<p class="small mb-1">Tasted {{ tasting.tasted_on }}</p>{% endif %}
 {% if tasting.sensory_labels %}<p class="small mb-1">{{ tasting.sensory_labels|join(' · ') }}</p>{% endif %}
+{% set private_details = sensory.private_descriptor_details(tasting) %}
+{% if private_details %}<div class="small mb-2"><strong>Private descriptor details</strong><ul class="mb-1">{% for detail in private_details %}<li>{{ detail }}</li>{% endfor %}</ul></div>{% endif %}
 <details {% if tasting_error and tasting_test_id == test.id and tasting_form.get('observation_id') == tasting.id|string %}open{% endif %}><summary>Correct this tasting</summary><form class="mt-3" method="post" action="{{ url_for('tvw_recipes.tvw_flavour_testing',flavour_id=flavour.id,test_id=test.id,action='observe') }}"><input type="hidden" name="return_to" value="{{ library_return }}"><input type="hidden" name="observation_id" value="{{ tasting.id }}">{{ observation_fields('edit-'~tasting.id,tasting_form if tasting_test_id == test.id and tasting_form.get('observation_id') == tasting.id|string else tasting) }}<button class="btn btn-outline-warning mt-3">Save correction</button></form></details></div>{% endfor %}
 <details {% if tasting_error and tasting_test_id==test.id %}open{% endif %}><summary class="fw-semibold">Add a later tasting to this test</summary><form class="mt-3" method="post" action="{{ url_for('tvw_recipes.tvw_flavour_testing',flavour_id=flavour.id,test_id=test.id,action='observe') }}"><input type="hidden" name="return_to" value="{{ library_return }}">{{ observation_fields('followup-'~test.id,tasting_form if tasting_test_id==test.id and not tasting_form.get('observation_id') else {}) }}<button class="btn btn-outline-warning mt-3">Save private tasting</button></form></details>
 {% if test.shared_note_id %}<p class="text-secondary mt-3 mb-0">A snapshot was shared as a community note. Later tastings and corrections stay private unless you explicitly share an updated snapshot.</p>{% endif %}{% if test.shared_digest != test.share_digest %}<details class="mt-3"><summary>Share a snapshot with the community</summary><p class="mt-2">Only the preview below will be posted, under your username. The preview can include your flavour descriptors. Your sensory ratings, tasting date, test name and device details stay private. The note follows existing community moderation rules.</p><pre class="border border-secondary p-3 rounded" style="white-space:pre-wrap;font:inherit">{{ test.share_preview }}</pre><form method="post" action="{{ url_for('tvw_recipes.tvw_flavour_testing',flavour_id=flavour.id,test_id=test.id,action='share') }}"><input type="hidden" name="return_to" value="{{ library_return }}"><input type="hidden" name="share_digest" value="{{ test.share_digest }}"><button class="btn btn-outline-info">Post this preview as a public community note</button></form></details>{% endif %}
