@@ -1,3 +1,22 @@
+{% macro descriptor_checkbox(prefix, key, label, values) %}
+<div class="form-check">
+  <input class="form-check-input" id="{{ prefix }}-{{ key }}" type="checkbox" name="descriptor_ids" value="{{ key }}"{% if key in values.get('descriptor_ids', []) %} checked{% endif %}>
+  <label class="form-check-label" for="{{ prefix }}-{{ key }}">{{ label }}</label>
+</div>
+{% endmacro %}
+{% macro descriptor_branch(prefix, key, label, values) %}
+<div class="mb-1" data-sensory-branch data-sensory-label="{{ label }}">
+  {{ descriptor_checkbox(prefix, key, label, values) }}
+  {% if sensory.DESCRIPTOR_CHILDREN.get(key) %}
+  <details class="ms-3 mb-2" data-sensory-subbranch>
+    <summary class="small">More specific notes</summary>
+    {% for child_key, child_label in sensory.DESCRIPTOR_CHILDREN[key] %}
+      {{ descriptor_branch(prefix, child_key, child_label, values) }}
+    {% endfor %}
+  </details>
+  {% endif %}
+</div>
+{% endmacro %}
 {% macro observation_fields(prefix, values) %}
 <input type="hidden" name="sensory_form" value="1">
 <div class="row g-3">
@@ -6,20 +25,55 @@
 <div class="col-12"><label class="form-label" for="{{ prefix }}-impressions">Flavour impressions</label><textarea class="form-control" id="{{ prefix }}-impressions" name="impressions" maxlength="5000" rows="3" placeholder="What came through? What changed? Any off notes?">{{ values.get('impressions','') }}</textarea></div>
 </div>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>
-  <summary class="fw-semibold">Flavour wheel descriptors (optional)</summary>
-  <p class="text-secondary mt-2">Choose the notes you tasted. TVW can use them to show possible contributions in your recipes and guided mixes.</p>
-  <div class="row g-2">
-    {% for family_id, family, notes in sensory.DESCRIPTOR_GROUPS %}
-    <fieldset class="col-md-6 col-xl-4">
-      <legend class="small fw-semibold mb-1">{{ family }}</legend>
-      {% for key, label in [(family_id, 'General ' ~ family)] + (notes|list) %}
-      <div class="form-check">
-        <input class="form-check-input" id="{{ prefix }}-{{ key }}" type="checkbox" name="descriptor_ids" value="{{ key }}"{% if key in values.get('descriptor_ids', []) %} checked{% endif %}>
-        <label class="form-check-label" for="{{ prefix }}-{{ key }}">{{ label }}</label>
+  <summary class="fw-semibold">TVW Sensory Lab — Flavour Wheel <span class="badge text-bg-warning">BETA</span> (optional)</summary>
+  <div class="mt-2" data-sensory-wheel>
+    <p class="text-secondary small">Explore the families and select the characteristics you observed. You can choose notes from multiple families. This beta vocabulary will evolve with community feedback. Your observations remain private unless you explicitly share a snapshot.</p>
+    <div class="row g-3">
+      <div class="col-md-5">
+        <svg viewBox="0 0 320 320" class="w-100" style="max-width:360px" role="group" aria-label="Flavour wheel families">
+          {% for sector in sensory.WHEEL_SECTORS %}
+          <a href="#{{ prefix }}-family-{{ sector.key }}" data-sensory-sector aria-label="Explore {{ sector.label }}">
+            <path d="{{ sector.path }}" fill="{{ sector.colour }}" stroke="#ffffff" stroke-width="1"><title>{{ sector.label }}</title></path>
+            <text x="{{ sector.x }}" y="{{ sector.y }}" transform="rotate({{ sector.rotation }} {{ sector.x }} {{ sector.y }})" text-anchor="middle" dominant-baseline="middle" fill="#ffffff" font-size="8.5" font-weight="600" pointer-events="none">{{ sector.label }}</text>
+          </a>
+          {% endfor %}
+          <text x="160" y="154" text-anchor="middle" fill="currentColor" font-size="12">TVW</text>
+          <text x="160" y="170" text-anchor="middle" fill="currentColor" font-size="10">SENSORY LAB</text>
+        </svg>
+        <p class="small text-secondary mb-1" aria-live="polite" data-sensory-count></p>
       </div>
-      {% endfor %}
-    </fieldset>
-    {% endfor %}
+      <div class="col-md-7">
+        <div class="mb-2" data-sensory-search-wrap hidden>
+          <label class="form-label" for="{{ prefix }}-descriptor-search">Search descriptors</label>
+          <input class="form-control form-control-sm" type="search" id="{{ prefix }}-descriptor-search" data-sensory-search placeholder="e.g. hay, lemon, custard">
+        </div>
+        {% for sector in sensory.WHEEL_SECTORS %}
+        <details class="border rounded p-2 mb-2" id="{{ prefix }}-family-{{ sector.key }}" data-sensory-family data-sensory-label="{{ sector.label }}"{% if sector.key in values.get('descriptor_ids', []) %} open{% endif %}>
+          <summary class="fw-semibold">{{ sector.label }}</summary>
+          <div class="mt-2">
+            {{ descriptor_checkbox(prefix, sector.key, 'General ' ~ sector.label, values) }}
+            {% for key, label in sensory.DESCRIPTOR_CHILDREN.get(sector.key, []) %}
+              {{ descriptor_branch(prefix, key, label, values) }}
+            {% endfor %}
+          </div>
+        </details>
+        {% endfor %}
+        {% set selected_legacy = namespace(found=false) %}
+        {% for key in sensory.LEGACY_ONLY %}
+          {% if key in values.get('descriptor_ids', []) %}{% set selected_legacy.found = true %}{% endif %}
+        {% endfor %}
+        {% if selected_legacy.found %}
+        <fieldset class="border rounded p-2 mb-2">
+          <legend class="small">Earlier vocabulary selections</legend>
+          <p class="small text-secondary">These saved terms remain valid. Keep them or choose a more specific current term.</p>
+          {% for key, label in sensory.LEGACY_ONLY.items() %}
+            {% if key in values.get('descriptor_ids', []) %}{{ descriptor_checkbox(prefix, key, label, values) }}{% endif %}
+          {% endfor %}
+        </fieldset>
+        {% endif %}
+        <p class="small text-secondary" data-sensory-empty hidden>No matching descriptors. You can record an unlisted characteristic in your flavour impressions.</p>
+      </div>
+    </div>
   </div>
 </details>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>
@@ -80,3 +134,5 @@
 </article>
 {% else %}<p class="text-secondary mt-3 mb-0">No tests yet. Start with a small test and record what you actually taste.</p>{% endfor %}
 </section>
+
+<script src="{{ url_for('static', filename='tvw-sensory-wheel.js') }}" defer></script>
