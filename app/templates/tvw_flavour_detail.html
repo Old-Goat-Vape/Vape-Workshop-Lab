@@ -19,6 +19,17 @@
     <div class="d-flex flex-wrap gap-2"><a id="stashSummaryAction" class="btn btn-warning" href="#stash-actions">{{ 'Update stash' if stash_binding.quantity_ml > 0 else 'Add to stash' }}</a><a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_purchase_purpose',flavour_id=flavour.id) }}">Why did I buy this?</a><a class="btn btn-outline-light" href="#my-notebook">My notebook</a><a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_stash') }}">Open My Stash</a></div>
     </div>
   </header>
+  <section class="card border-warning mb-3" id="sensory-lab-entry" aria-labelledby="sensoryLabEntryHeading">
+    <div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-3">
+      <div class="flex-grow-1">
+        <p class="flavour-eyebrow text-warning mb-1">SENSORY LAB · BETA</p>
+        <h2 class="h4 mb-1" id="sensoryLabEntryHeading">Evaluate this flavour</h2>
+        <p class="mb-1">Explore its sensory identity, record characteristics and revisit your assessment.</p>
+        <p class="small text-secondary mb-0">Experimental preview. Temporary demo observations; export before closing. Your existing notebook stays unchanged.</p>
+      </div>
+      <a class="btn btn-warning btn-lg fw-semibold" href="{{ url_for('tvw_recipes.sensory_lab_preview', flavour_id=flavour.id) }}">Open Sensory Lab →</a>
+    </div>
+  </section>
   <nav class="flavour-section-nav" aria-label="Flavour sections"><a href="#review-knowledge">Flavour knowledge</a><a href="#reference-reviews">Reference reviews · {{ expert_reviews|length }}</a><a href="#tasting-tests">My tasting tests</a><a href="#usage-insights">Usage data</a><a href="#pairings">Pairings</a><a href="#my-notebook">Private notebook</a><a href="#recipes">Recipes · {{ recipes_total }}</a><a href="#notes">Community notes · {{ community_counts.notes_visible }}</a><a href="#reviews">Reviews · {{ community_counts.reviews_visible }}</a></nav>
   {% if cost_info is not none %}<section class="card card-body mb-3" id="owner-costs"><h2 class="h5">Your costing reference</h2><p class="mb-1">{% if cost_info.price_per_ml is not none and cost_info.price_per_ml > 0 %}<strong>R {{ '%.2f'|format(cost_info.price_per_ml) }} / ml</strong>{% else %}No catalogue price is set for this exact linked flavour.{% endif %}</p><p class="text-secondary mb-0">Private costing · Old Goat access. This is the linked catalogue price; recipe costing may resolve a priced equivalent or a saved override.</p>
   {% if cost_info.source_prices %}
