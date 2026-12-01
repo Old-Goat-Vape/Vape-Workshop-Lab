@@ -4,6 +4,7 @@ from datetime import date
 
 from config.catalogue_identity import visible_flavour_sql
 from db import get_db
+from flask import has_app_context
 from services import sensory_vocabulary as vocab
 
 # IDs are persisted. Labels and presentation can evolve independently.
@@ -92,6 +93,21 @@ LEVELS = {str(n): name for n, name in enumerate(("None", "Low", "Medium", "High"
 TEXT_FIELDS = (("aroma", "Aroma"), ("finish", "Finish"), ("off_notes", "Off-notes"))
 
 
+def vocabulary_snapshot():
+    """Use persisted community additions in requests; keep pure vocabulary tests usable."""
+    from services import sensory_suggestion_service as suggestions
+    nodes = suggestions.current_nodes() if has_app_context() else vocab.NODES
+    labels = {key: label for key,label,_,_ in nodes}
+    labels.update(LEGACY_LABELS)
+    parents = {key: parent for key,_,parent,_ in nodes if parent is not None}
+    children = {}
+    for key,label,parent,_ in nodes:
+        children.setdefault(parent, []).append((key,label))
+    return labels, parents, children
+
+def descriptor_children():
+    return vocabulary_snapshot()[2]
+
 def form_values(form):
     return {**form.to_dict(), "descriptor_ids": form.getlist("descriptor_ids")}
 
@@ -100,7 +116,8 @@ def parse(form):
     descriptors = form.getlist("descriptor_ids") if hasattr(form, "getlist") else form.get("descriptor_ids", ())
     if isinstance(descriptors, str):
         descriptors = [descriptors]
-    if any(key not in DESCRIPTOR_LABELS for key in descriptors):
+    labels, parents, _ = vocabulary_snapshot()
+    if any(key not in labels for key in descriptors):
         raise ValueError("Choose flavour descriptors from the wheel.")
     selected = set(descriptors)
     # Selecting a specific note is enough to record its family.
@@ -109,14 +126,14 @@ def parse(form):
     # Only suppress a general family when a more specific selection is present.
     # Do not infer relationships from dotted IDs: old IDs can move between families.
     for key in selected:
-        parent = vocab.PARENTS.get(key)
+        parent = parents.get(key)
         while parent is not None:
             if parent in roots:
                 specific_families.add(parent)
-            parent = vocab.PARENTS.get(parent)
+            parent = parents.get(parent)
     data = {
         "version": vocab.VOCABULARY_VERSION,
-        "descriptor_ids": [key for key in DESCRIPTOR_LABELS if key in selected and key not in specific_families],
+        "descriptor_ids": [key for key in labels if key in selected and key not in specific_families],
     }
     for key, label in DIMENSIONS:
         raw = form.get(key, "").strip()
@@ -141,7 +158,8 @@ def parse(form):
 
 
 def descriptor_labels(data):
-    return [DESCRIPTOR_LABELS[key] for key in data.get("descriptor_ids", ()) if key in DESCRIPTOR_LABELS]
+    labels, _, _ = vocabulary_snapshot()
+    return [labels[key] for key in data.get("descriptor_ids", ()) if key in labels]
 
 
 def personal_contributions(user_id, reference_ids):
