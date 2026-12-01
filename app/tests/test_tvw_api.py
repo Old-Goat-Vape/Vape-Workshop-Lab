@@ -3309,9 +3309,13 @@ class TVWApiTests(unittest.TestCase):
             sess["username"] = "Old Goat"
             sess["role"] = "Old Goat"
 
+        path = "/admin/flavours/merge/2/1"
+        self.assertEqual(self.client.get(path).status_code, 200)
+        with self.client.session_transaction() as sess:
+            token = sess["flavour_merge_token"]
         response = self.client.post(
-            "/admin/flavours/merge/2/1",
-            data={"action": "execute_merge", "reason": "test merge"},
+            path,
+            data={"action": "execute_merge", "confirm_merge": "1", "merge_token": token, "reason": "test merge"},
         )
         self.assertEqual(response.status_code, 302)
 

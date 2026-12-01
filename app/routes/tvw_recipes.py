@@ -394,11 +394,19 @@ def tvw_guided_mix_session(session_id: int):
                 flash("This mix session is unavailable.", "warning")
                 return redirect(url_for("tvw_recipes.tvw_my_mixes"))
         with guided_mix_perf_span("session-page-render", session_id=int(session_id)):
+            from services.sensory_profile_service import personal_contributions
+
+            contributions = personal_contributions(uid, (
+                (step.get("payload") or {}).get("ingredient_id")
+                for step in bundle.get("steps", ())
+                if step.get("step_type") == "add_ingredient"
+            ))
             html = render_template(
                 "tvw_guided_mix_session.html",
                 session_id=session_id,
                 bundle=bundle,
                 recipe=recipe,
+                personal_contributions_by_ref=contributions,
             )
         span["html_bytes"] = len(html.encode("utf-8")) if isinstance(html, str) else 0
         log_guided_mix_stage(
@@ -1042,6 +1050,33 @@ def tvw_recipe_save():
         )
 
 
+@tvw_recipes_bp.route("/flavours/sensory-suggestions", methods=["GET", "POST"])
+@login_required
+def sensory_suggestions():
+    from services import sensory_suggestion_service as suggestions
+    uid = int(session["user_id"])
+    values = {"parent_id": "", "label": "", "reason": ""}
+    error = None
+    if request.method == "POST":
+        expected = session.get("sensory_request_token", "")
+        if not expected or not secrets.compare_digest(request.form.get("request_token", "").encode(), expected.encode()) or users_repo.user_is_muted(uid):
+            abort(403)
+        values = {key: request.form.get(key, "") for key in values}
+        try:
+            submitted = sqlite_retry(lambda: suggestions.submit(uid, **values))
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            flash("Descriptor suggestion sent." if submitted else "You already suggested this descriptor.", "success" if submitted else "info")
+            return redirect(url_for(".sensory_suggestions"), code=303)
+    if "sensory_request_token" not in session:
+        session["sensory_request_token"] = secrets.token_urlsafe(32)
+    choices = suggestions.choices()
+    return render_template("tvw_sensory_suggestions.html", values=values, error=error,
+                           request_token=session["sensory_request_token"], choices=choices,
+                           labels=dict(choices), rows=suggestions.member_requests(uid)), 400 if error else 200
+
+
 @tvw_recipes_bp.route("/flavours/request", methods=["GET", "POST"])
 @login_required
 def tvw_flavour_request():
@@ -1084,7 +1119,8 @@ def tvw_flavours():
     in_stash = request.args.get('in_stash') == '1'
     lab_linked = holdings_bridge_service.is_old_goat_user(user_id=session.get('user_id'),role=session.get('role'),username=session.get('username'))
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     sort_by = (request.args.get("sort_by") or "name").strip().lower()
     sort_dir = (request.args.get("sort_dir") or "asc").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
@@ -1178,11 +1214,18 @@ def tvw_flavour_detail(flavour_id: int):
         flavour_id=flavour_id,
     )
     from services import flavour_browse_service as browse, flavour_testing_service as tasting
+    from services import sensory_profile_service as sensory
     cost_info = None
     if can_access_private_costs(session.get('username'),session.get('role')):
         from db import get_db
         row = get_db().execute('SELECT price_per_ml FROM flavor_reference WHERE id=?',(flavour.get('source_flavor_ref_id'),)).fetchone()
-        cost_info = dict(price_per_ml=row['price_per_ml'] if row else None)
+        source_prices = get_db().execute("""
+            SELECT DISTINCT fr.id, fr.brand, fr.name, fr.price_per_ml, fr.source
+            FROM flavours old JOIN flavor_reference fr ON fr.id = old.source_flavor_ref_id
+            WHERE old.merged_into_flavour_id = ? AND fr.id != ?
+            ORDER BY fr.brand, fr.name, fr.id
+        """, (flavour_id, flavour.get('source_flavor_ref_id'))).fetchall()
+        cost_info = dict(price_per_ml=row['price_per_ml'] if row else None, source_prices=source_prices)
     from flask import g
     return render_template(
         "tvw_flavour_detail.html",
@@ -1193,6 +1236,7 @@ def tvw_flavour_detail(flavour_id: int):
         tasting_error=getattr(g,'tasting_error',None),tasting_form=getattr(g,'tasting_form',{}),tasting_test_id=getattr(g,'tasting_test_id',None),
         notes=notes,
         reviews=reviews,
+        sensory=sensory,
         expert_reviews=expert_reviews.for_flavour(flavour_id),
         review_knowledge=review_knowledge([flavour_id]),
         insights=insights,
@@ -1242,7 +1286,8 @@ def tvw_flavour_testing(flavour_id,test_id=None,action=None):
         # Preserve submitted values in the owner-only page rather than losing a tasting.
         from flask import g
         g.tasting_error=str(error)
-        g.tasting_form=request.form.to_dict()
+        from services.sensory_profile_service import form_values
+        g.tasting_form=form_values(request.form)
         g.tasting_test_id=test_id
         return tvw_flavour_detail(flavour_id),400
     flash('Snapshot posted as a community note.' if action=='share' else 'Your private tasting record was saved.','success')

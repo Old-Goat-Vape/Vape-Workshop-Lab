@@ -200,14 +200,26 @@ def _stash_index(db, user_id, lab_linked):
 
 
 def _reviewed_matches(db, *, use_references):
-    reviewed_keys = {row[0] for row in db.execute("SELECT DISTINCT identity_key FROM flavour_requests")}
+    reviewed_keys = {
+        row[0] for row in db.execute("SELECT DISTINCT tvw_catalogue_key(brand, name, 'Flavor') FROM flavour_requests")
+    }
     matches = {}
-    for row in db.execute(f"""SELECT r.identity_key, f.id, f.source_flavor_ref_id
+    for row in db.execute(f"""SELECT tvw_catalogue_key(r.brand, r.name, 'Flavor') AS identity_key, f.id, f.source_flavor_ref_id
         FROM flavour_requests r JOIN flavours f ON f.id = r.flavour_id
         WHERE r.status IN ('added', 'matched') AND {visible_flavour_sql('f')}
         ORDER BY r.id DESC"""):
         target = row["source_flavor_ref_id"] if use_references else row["id"]
         if target is not None:
+            matches.setdefault(row["identity_key"], target)
+    for row in db.execute(f"""
+        SELECT tvw_catalogue_key(a.brand, a.canonical_name, a.category) AS identity_key,
+               f.id, f.source_flavor_ref_id
+        FROM flavours a JOIN flavours f ON f.id = a.merged_into_flavour_id
+        WHERE {visible_flavour_sql('f')}
+        ORDER BY a.id
+    """):
+        target = row["source_flavor_ref_id"] if use_references else row["id"]
+        if target is not None and row["identity_key"] is not None:
             matches.setdefault(row["identity_key"], target)
     return reviewed_keys, matches
 

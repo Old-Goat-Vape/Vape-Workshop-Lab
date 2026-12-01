@@ -97,7 +97,12 @@
       reviewSteepSuggestion + ' days as a planning suggestion. Explicit guidance covers ' + plan.covered + ' of ' + plan.total + ' selected flavours. See each flavour’s reviewer guidance for ranges and sources.';
     document.getElementById('useReviewSteep').textContent = 'Use ' + reviewSteepSuggestion + ' days';
   };
-  const renderReviewKnowledge = (row, knowledge) => {
+  const renderReviewKnowledge = (row, knowledge, personalContribution) => {
+    const hint = row.querySelector(".row-personal-contribution");
+    if (hint) {
+      hint.textContent = personalContribution || "";
+      hint.hidden = !personalContribution;
+    }
     row.reviewKnowledge = knowledge;
     const box = row.querySelector('.row-review-knowledge');
     const content = row.querySelector('.row-review-facts');
@@ -151,7 +156,7 @@
     });
     const body = await response.json();
     if (!response.ok || body.status !== 'success') throw new Error('Usage unavailable');
-    return {...body.usage, knowledge:body.knowledge};
+    return {...body.usage, knowledge:body.knowledge, personalContribution:body.personal_contribution};
   };
   const usageFor = (row) => {
     if (!usageControllers.has(row)) usageControllers.set(row, new window.TVWFlavourUsage(row, fetchUsage, () => { queueCalc(); updateReviewSteep(); }, renderReviewKnowledge));

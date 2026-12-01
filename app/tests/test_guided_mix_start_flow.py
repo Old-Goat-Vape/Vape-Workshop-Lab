@@ -87,6 +87,21 @@ class GuidedMixStartRouteTests(unittest.TestCase):
         data.update(overrides)
         return data
 
+    def test_guided_bench_uses_the_mixers_own_flavour_tasting(self):
+        from services import flavour_testing_service as tasting
+
+        with flask_app.app_context():
+            tasting.create(1, 1, {
+                "kind": "single", "percentage": "2", "age_days": "7",
+                "descriptor_ids": ["cream_dairy.custard"],
+            })
+        started = self.client.post("/recipes/recipe-one/guided-mix/start", data=self._valid_form())
+        self.assertEqual(started.status_code, 302)
+        page = self.client.get(started.location)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Possible contribution: Custard notes.", page.data)
+        self.assertIn(b"2% on steep day 7.", page.data)
+
     def test_post_start_redirects_to_session_bench(self):
         r = self.client.post("/recipes/recipe-one/guided-mix/start", data=self._valid_form(), follow_redirects=False)
         self.assertEqual(r.status_code, 302)

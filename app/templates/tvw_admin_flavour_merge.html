@@ -7,20 +7,19 @@
     <h1 class="h4 mb-0">Merge comparison</h1>
     <div class="d-flex gap-2 flex-wrap">
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_identity_cleanup') }}">Cleanup</a>
-      <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('tvw_recipes.tvw_flavour_detail', flavour_id=source.id) }}">Public source</a>
-      <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('tvw_recipes.tvw_flavour_detail', flavour_id=target.id) }}">Public target</a>
+      <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('tvw_recipes.tvw_flavour_detail', flavour_id=source.id) }}">Open first flavour</a>
+      <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="{{ url_for('tvw_recipes.tvw_flavour_detail', flavour_id=target.id) }}">Open second flavour</a>
     </div>
   </div>
 
   <p class="small text-secondary mb-3">
-    <strong>Source</strong> (#{{ source.id }}) will point at <strong>target</strong> (#{{ target.id }}).
-    Full merge repoints recipe ingredients (<code>recipe_items</code>), consolidates stash rows, and moves notes/reviews. The source row is hidden and marked merged — it is <strong>not</strong> deleted.
+    Choose which entry to keep. Recipes, stash and Lab stock, notebooks, tastings, reviews and purchase records will be available under that entry. The other entry becomes an alias and retains its historical mix and supplier references.
   </p>
 
   <div class="row g-3 mb-4">
     <div class="col-12 col-md-6">
-      <div class="card shadow-sm h-100 border-warning">
-        <div class="card-header small text-warning">Source (duplicate)</div>
+      <div class="card shadow-sm h-100">
+        <div class="card-header small">First entry (#{{ source.id }})</div>
         <div class="card-body">
           <h2 class="h6">{{ source.brand }} — {{ source.canonical_name }}</h2>
           <p class="small mb-1">Ref id: <code>{{ source.source_flavor_ref_id or "—" }}</code></p>
@@ -29,12 +28,15 @@
           <p class="small mb-0">Recipe line items (via ref): <strong>{{ source.recipe_item_count }}</strong></p>
           <p class="small mb-0">Stash rows: <strong>{{ source.stash_count }}</strong></p>
           <p class="small mb-0">Notes / reviews: <strong>{{ source.note_count }}</strong> / <strong>{{ source.review_count }}</strong></p>
+          {% for label, count in source.related_counts.items() %}
+            <p class="small mb-0">{{ label }}: <strong>{{ count }}</strong></p>
+          {% endfor %}
         </div>
       </div>
     </div>
     <div class="col-12 col-md-6">
-      <div class="card shadow-sm h-100 border-success">
-        <div class="card-header small text-success">Target (canonical)</div>
+      <div class="card shadow-sm h-100">
+        <div class="card-header small">Second entry (#{{ target.id }})</div>
         <div class="card-body">
           <h2 class="h6">{{ target.brand }} — {{ target.canonical_name }}</h2>
           <p class="small mb-1">Ref id: <code>{{ target.source_flavor_ref_id or "—" }}</code></p>
@@ -43,6 +45,9 @@
           <p class="small mb-0">Recipe line items (via ref): <strong>{{ target.recipe_item_count }}</strong></p>
           <p class="small mb-0">Stash rows: <strong>{{ target.stash_count }}</strong></p>
           <p class="small mb-0">Notes / reviews: <strong>{{ target.note_count }}</strong> / <strong>{{ target.review_count }}</strong></p>
+          {% for label, count in target.related_counts.items() %}
+            <p class="small mb-0">{{ label }}: <strong>{{ count }}</strong></p>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -54,11 +59,25 @@
     <div class="card shadow-sm card-body">
       <h2 class="h6 mb-3">Actions</h2>
       <form method="post">
-        <textarea class="form-control form-control-sm mb-3" name="reason" placeholder="Reason / ticket (audit)"></textarea>
-        <button type="submit" name="action" value="execute_merge" class="btn btn-danger btn-sm me-2 mb-2" onclick="return confirm('Run FULL merge: repoint recipes, stash, UGC, and mark source merged?');">Full merge into target</button>
-        <button type="submit" name="action" value="merge_pointer_only" class="btn btn-outline-warning btn-sm mb-2" onclick="return confirm('Pointer-only: only if source has zero recipe lines and zero stash. Moves notes/reviews. Continue?');">Pointer-only (UGC + alias)</button>
+        <input type="hidden" name="merge_token" value="{{ merge_token }}">
+        <fieldset class="mb-3">
+          <legend class="h6">Keep this entry</legend>
+          {% for entry in [source, target] %}
+            <label class="form-check mb-2">
+              <input class="form-check-input" type="radio" name="keep_flavour_id" value="{{ entry.id }}" {% if entry.id == target.id %}checked{% endif %} required>
+              {{ entry.brand }} · {{ entry.canonical_name }} (#{{ entry.id }})
+            </label>
+          {% endfor %}
+        </fieldset>
+        <label class="form-label" for="mergeReason">Reason (optional)</label>
+        <textarea id="mergeReason" class="form-control form-control-sm mb-3" name="reason" maxlength="500"></textarea>
+        <label class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" name="confirm_merge" value="1" required>
+          These entries are the same concentrate.
+        </label>
+        <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="allow_active_mixes" value="1"> Force merge despite unfinished mixes. Their saved steps, amounts and recovery data will remain unchanged. Legacy sessions without complete snapshots still block the merge.</label>
+        <button type="submit" name="action" value="execute_merge" class="btn btn-warning btn-sm">Merge flavours</button>
       </form>
-      <p class="small text-secondary mb-0 mt-2">Pointer-only is rejected automatically if the source still has recipe or stash usage — use full merge instead.</p>
     </div>
   {% endif %}
 </div>

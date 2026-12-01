@@ -53,6 +53,42 @@ class FlavourTastingTests(unittest.TestCase):
         self.assertEqual(self.client.post(f'/flavours/1/tests/{tid}/observe',data=dict(age_days='7',strength='strong')).status_code,404)
         self.assertEqual(self.client.post(f'/flavours/1/tests/{tid}/share',data={}).status_code,404)
 
+    def test_wheel_drives_a_private_builder_hint_for_the_exact_concentrate(self):
+        from services.sensory_profile_service import personal_contributions
+
+        fields = {
+            **FORM,
+            "descriptor_ids": ["fruit", "fruit.citrus"],
+            "tartness": "0",
+            "tasted_on": "2026-11-30",
+            "aroma": "private citrus aroma",
+            "age_days": "7",
+        }
+        self.assertEqual(self.client.post("/flavours/1/tests", data=fields).status_code, 302)
+        self.assertEqual(
+            self.client.post("/flavours/1/tests", data={**fields, "descriptor_ids": ["not-a-wheel-id"]}).status_code,
+            400,
+        )
+        with base.flask_app.app_context():
+            test = tasting.tests_for(1, 1)[0]
+            observation = test["observations"][0]
+            self.assertEqual(observation["descriptor_ids"], ["fruit.citrus"])
+            self.assertEqual(observation["tartness"], 0)
+            self.assertEqual(observation["tasted_on"], "2026-11-30")
+            self.assertIn("Citrus", test["share_preview"])
+            self.assertNotIn("private citrus aroma", test["share_preview"])
+            tasting.create(1, 1, {**fields, "kind": "recipe", "descriptor_ids": ["fruit.berry"]})
+            self.assertEqual(set(personal_contributions(1, [101, 102])), {101})
+
+        usage_url = "/api/recipes/flavour-usage/101"
+        hint = self.client.get(usage_url).get_json()["personal_contribution"]
+        self.assertIn("Citrus", hint)
+        self.assertIn("2.5% on steep day 7", hint)
+        self.assertNotIn("Berry", hint)
+        self.assertNotIn("private citrus aroma", hint)
+        self.login_other()
+        self.assertIsNone(self.client.get(usage_url).get_json()["personal_contribution"])
+
     def test_invalid_numbers_rollback_and_keep_input(self):
         for key,value in [('percentage','nan'),('percentage','0'),('power_watts','inf'),('pg_percent','101'),('age_days','1.5'),('strength','fake')]:
             response=self.client.post('/flavours/1/tests',data={**FORM,key:value})
@@ -88,3 +124,21 @@ class FlavourTastingTests(unittest.TestCase):
             one=tasting.create(1,1,FORM);two=tasting.create(2,1,FORM)
             observation=tasting.tests_for(2,1)[0]['observations'][0]['id']
             with self.assertRaises(LookupError):tasting.observe(1,1,one,dict(observation_id=observation,age_days='3',strength='balanced'))
+
+    def test_beta_wheel_renders_and_round_trips_nested_and_legacy_ids(self):
+        from bs4 import BeautifulSoup
+        fields = {**FORM, "descriptor_ids": ["vegetal.dried.hay", "fruit.citrus.lemon", "cocoa_roast"],
+                  "tartness": "0"}
+        self.assertEqual(self.client.post("/flavours/1/tests", data=fields).status_code, 302)
+        page = self.client.get("/flavours/1")
+        self.assertEqual(page.status_code, 200)
+        soup = BeautifulSoup(page.data, "html.parser")
+        self.assertIn("TVW Sensory Lab", soup.get_text())
+        self.assertEqual(len(soup.select('[data-sensory-wheel]')[0].select('[data-sensory-sector]')), 15)
+        with base.flask_app.app_context():
+            observation = tasting.tests_for(1, 1)[0]["observations"][0]
+            self.assertEqual(set(observation["descriptor_ids"]), set(fields["descriptor_ids"]))
+            self.assertEqual(observation["tartness"], 0)
+        for value in fields["descriptor_ids"]:
+            self.assertTrue(any(field.has_attr("checked") for field in
+                                soup.find_all("input", attrs={"name": "descriptor_ids", "value": value})))

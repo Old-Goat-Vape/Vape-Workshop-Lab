@@ -99,7 +99,7 @@ def list_flavour_moderation_rows(
         like = f"%{search}%"
         params.extend([like, like])
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
     if status == "hidden":
         where.append("COALESCE(f.is_hidden, 0) = 1")
@@ -136,7 +136,7 @@ def list_flavour_manufacturers(*, limit: int = 2000) -> list[str]:
     db = get_db()
     rows = db.execute(
         """
-        SELECT DISTINCT TRIM(COALESCE(brand, '')) AS brand
+        SELECT DISTINCT tvw_manufacturer(brand) AS brand
         FROM flavours
         WHERE COALESCE(brand, '') != ''
         ORDER BY LOWER(brand) ASC
@@ -169,7 +169,7 @@ def list_flavour_identity_cleanup_rows(
         like = f"%{search}%"
         params.extend([like, like])
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
 
     view = (view or "").strip().lower()
@@ -236,6 +236,23 @@ def list_flavour_identity_cleanup_rows(
     return result, total
 
 
+def search_flavour_merge_targets(source, search):
+    from config.catalogue_identity import canonical_item, visible_flavour_sql
+
+    db = get_db()
+    key = canonical_item(source["brand"], source["canonical_name"], source["category"])[2]
+    identity = "tvw_catalogue_key(f.brand, f.canonical_name, f.category) = :key"
+    score = "tvw_flavour_search_score(f.brand, f.canonical_name, :query, 1)"
+    return db.execute(f"""
+        SELECT f.id, f.brand, f.canonical_name, ({identity}) AS exact_match, {score} AS score
+        FROM flavours f
+        WHERE f.id != :source AND {visible_flavour_sql('f')} AND f.source_flavor_ref_id IS NOT NULL
+          AND ({identity} OR {score} > 0)
+        ORDER BY exact_match DESC, score DESC, f.brand COLLATE NOCASE, f.canonical_name COLLATE NOCASE, f.id
+        LIMIT 40
+    """, {"key": key, "query": search, "source": source["id"]}).fetchall()
+
+
 def fetch_flavour_identity_bundle(flavour_id: int) -> dict[str, Any] | None:
     db = get_db()
     row = db.execute(
@@ -282,6 +299,18 @@ def fetch_flavour_identity_bundle(flavour_id: int) -> dict[str, Any] | None:
         (int(flavour_id),),
     ).fetchone()
     out["review_count"] = int(rvc["c"] or 0) if rvc else 0
+    counts = {
+        "Private notebooks": ("flavour_private_notebooks", "flavour_id", flavour_id),
+        "Tasting tests": ("flavour_tasting_tests", "flavour_id", flavour_id),
+        "Attributed reviews": ("expert_flavour_reviews", "flavour_id", flavour_id),
+        "Purchase records": ("flavour_purchase_purposes", "flavour_id", flavour_id),
+        "Flavour requests": ("flavour_requests", "flavour_id", flavour_id),
+        "Lab stock lots": ("library_items", "reference_id", ref_id),
+    }
+    out["related_counts"] = {
+        label: db.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (value,)).fetchone()[0]
+        for label, (table, column, value) in counts.items()
+    }
     return out
 
 
@@ -345,25 +374,32 @@ def _merge_user_stash_flavours(db, *, source_flavour_id: int, target_flavour_id:
     ).fetchall()
     for row in rows:
         uid = int(row["user_id"])
-        qty = float(row["quantity_ml"] or 0.0)
+        qty = row["quantity_ml"]
         existing = db.execute(
             """
             SELECT id, quantity_ml, is_favorite, last_used_at
             FROM user_stash_items
             WHERE user_id = ? AND flavour_id = ?
+            ORDER BY id LIMIT 1
             """,
             (uid, int(target_flavour_id)),
         ).fetchone()
         if existing:
-            new_qty = float(existing["quantity_ml"] or 0.0) + qty
+            amounts = [value for value in (existing["quantity_ml"], qty) if value is not None]
+            new_qty = sum(amounts) if amounts else None
             fav = max(int(existing["is_favorite"] or 0), int(row["is_favorite"] or 0))
+            last_used = max(filter(None, (existing["last_used_at"], row["last_used_at"])), default=None)
             db.execute(
                 """
                 UPDATE user_stash_items
-                SET quantity_ml = ?, is_favorite = ?, last_used_at = COALESCE(?, last_used_at)
+                SET quantity_ml = ?, is_favorite = ?, last_used_at = ?
                 WHERE id = ?
                 """,
-                (new_qty, fav, row["last_used_at"], int(existing["id"])),
+                (new_qty, fav, last_used, int(existing["id"])),
+            )
+            db.execute(
+                "UPDATE stash_transactions SET stash_item_id = ? WHERE stash_item_id = ?",
+                (int(existing["id"]), int(row["id"])),
             )
             db.execute("DELETE FROM user_stash_items WHERE id = ?", (int(row["id"]),))
         else:
@@ -375,87 +411,6 @@ def _merge_user_stash_flavours(db, *, source_flavour_id: int, target_flavour_id:
     return moved
 
 
-def set_flavour_merge_pointer_only(
-    *,
-    source_flavour_id: int,
-    target_flavour_id: int,
-    actor_user_id: int,
-    actor_role: str,
-    reason: str = "",
-) -> dict[str, Any]:
-    """Alias source → target without repointing recipe ingredients / stash (only UGC notes/reviews).
-
-    Allowed only when no recipe_items use the source flavour_reference and no stash rows on source.
-    """
-    db = get_db()
-    src_row = db.execute("SELECT * FROM flavours WHERE id = ?", (int(source_flavour_id),)).fetchone()
-    tgt_row = db.execute("SELECT * FROM flavours WHERE id = ?", (int(target_flavour_id),)).fetchone()
-    if not src_row or not tgt_row:
-        raise ValueError("Source or target flavour not found.")
-    source, target = dict(src_row), dict(tgt_row)
-    _assert_flavour_merge_pair(source=source, target=target)
-    rs = source.get("source_flavor_ref_id")
-
-    if rs is not None:
-        ri_n = db.execute(
-            "SELECT COUNT(1) AS c FROM recipe_items WHERE ingredient_id = ?",
-            (int(rs),),
-        ).fetchone()
-        if int(ri_n["c"] or 0) > 0:
-            raise ValueError("This source still has recipe usage; use full merge instead of pointer-only.")
-    st_n = db.execute(
-        "SELECT COUNT(1) AS c FROM user_stash_items WHERE flavour_id = ?",
-        (int(source_flavour_id),),
-    ).fetchone()
-    if int(st_n["c"] or 0) > 0:
-        raise ValueError("This source still has stash rows; use full merge instead of pointer-only.")
-
-    before_src = dict(source)
-    db.execute(
-        "UPDATE flavour_notes SET flavour_id = ? WHERE flavour_id = ?",
-        (int(target_flavour_id), int(source_flavour_id)),
-    )
-    db.execute(
-        "UPDATE flavour_reviews SET flavour_id = ? WHERE flavour_id = ?",
-        (int(target_flavour_id), int(source_flavour_id)),
-    )
-    db.execute(
-        """
-        UPDATE flavours
-        SET merged_into_flavour_id = ?,
-            merged_at = CURRENT_TIMESTAMP,
-            is_hidden = 1,
-            moderation_status = 'merged',
-            moderation_reason = COALESCE(?, moderation_reason),
-            updated_by_user_id = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-        """,
-        (
-            int(target_flavour_id),
-            (reason or "").strip() or None,
-            int(actor_user_id),
-            int(source_flavour_id),
-        ),
-    )
-    after_src = db.execute("SELECT * FROM flavours WHERE id = ?", (int(source_flavour_id),)).fetchone()
-    insert_admin_audit_log(
-        actor_user_id=actor_user_id,
-        actor_role=actor_role,
-        action="flavour_merge_pointer_only",
-        target_type="flavour",
-        target_id=int(source_flavour_id),
-        reason=reason or "",
-        details={
-            "target_flavour_id": int(target_flavour_id),
-            "before": before_src,
-            "after": dict(after_src) if after_src else {},
-        },
-    )
-    db.commit()
-    return {"source_flavour_id": int(source_flavour_id), "target_flavour_id": int(target_flavour_id)}
-
-
 def execute_flavour_merge_into(
     *,
     source_flavour_id: int,
@@ -463,73 +418,21 @@ def execute_flavour_merge_into(
     actor_user_id: int,
     actor_role: str,
     reason: str = "",
+    allow_active_mixes: bool = False,
 ) -> dict[str, Any]:
-    """Repoint recipe_items, stash, notes, and reviews; mark source merged (no flavour row delete)."""
-    db = get_db()
-    src_row = db.execute("SELECT * FROM flavours WHERE id = ?", (int(source_flavour_id),)).fetchone()
-    tgt_row = db.execute("SELECT * FROM flavours WHERE id = ?", (int(target_flavour_id),)).fetchone()
-    if not src_row or not tgt_row:
-        raise ValueError("Source or target flavour not found.")
-    source, target = dict(src_row), dict(tgt_row)
-    rs, rt = _source_target_ref_ids(source=source, target=target)
+    """Consolidate the pair atomically through the catalogue cleanup service."""
+    from models.recipes_repo import transaction
+    from services.catalogue_cleanup_service import merge_pair
+    from services.flavor_recipe_analytics_service import recompute_recipe_analytics
 
-    before_src = dict(source)
-    ri_updated = _repoint_recipe_items_merge_dup_versions(db, source_ref_id=rs, target_ref_id=rt)
-    stash_moved = _merge_user_stash_flavours(
-        db, source_flavour_id=int(source_flavour_id), target_flavour_id=int(target_flavour_id)
-    )
-    db.execute(
-        "UPDATE flavour_notes SET flavour_id = ? WHERE flavour_id = ?",
-        (int(target_flavour_id), int(source_flavour_id)),
-    )
-    db.execute(
-        "UPDATE flavour_reviews SET flavour_id = ? WHERE flavour_id = ?",
-        (int(target_flavour_id), int(source_flavour_id)),
-    )
-    db.execute(
-        """
-        UPDATE flavours
-        SET merged_into_flavour_id = ?,
-            merged_at = CURRENT_TIMESTAMP,
-            is_hidden = 1,
-            moderation_status = 'merged',
-            moderation_reason = COALESCE(?, moderation_reason),
-            updated_by_user_id = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-        """,
-        (
-            int(target_flavour_id),
-            (reason or "").strip() or None,
-            int(actor_user_id),
-            int(source_flavour_id),
-        ),
-    )
-    after_src = db.execute("SELECT * FROM flavours WHERE id = ?", (int(source_flavour_id),)).fetchone()
-    insert_admin_audit_log(
-        actor_user_id=actor_user_id,
-        actor_role=actor_role,
-        action="flavour_merge_execute",
-        target_type="flavour",
-        target_id=int(source_flavour_id),
-        reason=reason or "",
-        details={
-            "target_flavour_id": int(target_flavour_id),
-            "source_flavor_ref_id": rs,
-            "target_flavor_ref_id": rt,
-            "recipe_items_touched": ri_updated,
-            "stash_rows_merged": stash_moved,
-            "before": before_src,
-            "after": dict(after_src) if after_src else {},
-        },
-    )
-    db.commit()
-    return {
-        "source_flavour_id": int(source_flavour_id),
-        "target_flavour_id": int(target_flavour_id),
-        "recipe_items_touched": ri_updated,
-        "stash_rows_merged": stash_moved,
-    }
+    with transaction(immediate=True) as db:
+        result = merge_pair(
+            db, source_id=source_flavour_id, target_id=target_flavour_id,
+            actor_user_id=actor_user_id, actor_role=actor_role, reason=reason, allow_active_mixes=allow_active_mixes,
+        )
+        if result["ingredient_changed"]:
+            recompute_recipe_analytics(apply=True, commit=False)
+        return result
 
 
 def update_flavour_moderation(

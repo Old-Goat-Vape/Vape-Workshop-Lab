@@ -748,7 +748,7 @@ def fetch_tvw_flavours(
     where = [visible_flavour_sql("f")]
     params: list[Any] = []
     if manufacturer:
-        where.append("LOWER(COALESCE(f.brand, '')) = ?")
+        where.append("LOWER(tvw_manufacturer(f.brand)) = LOWER(tvw_manufacturer(?))")
         params.append(manufacturer.strip().lower())
     if profile in PROFILES:
         if profile == 'Fruit':
@@ -761,10 +761,21 @@ def fetch_tvw_flavours(
         params.extend(stash_params)
     fuzzy = 0
     if search:
-        direct = db.execute(f"SELECT 1 FROM flavours f WHERE {' AND '.join(where)} AND tvw_flavour_search_score(f.brand,f.canonical_name,?,0)>0 LIMIT 1",(*params,search)).fetchone()
+        search_filter = """(
+            tvw_flavour_search_score(f.brand, f.canonical_name, ?, ?) > 0
+            OR f.id IN (
+                SELECT old.merged_into_flavour_id FROM flavours old
+                WHERE old.merged_into_flavour_id IS NOT NULL
+                  AND tvw_flavour_search_score(old.brand, old.canonical_name, ?, ?) > 0
+            )
+        )"""
+        direct = db.execute(
+            f"SELECT 1 FROM flavours f WHERE {' AND '.join(where)} AND {search_filter} LIMIT 1",
+            (*params, search, 0, search, 0),
+        ).fetchone()
         fuzzy = 0 if direct else 1
-        where.append("tvw_flavour_search_score(f.brand,f.canonical_name,?,?)>0")
-        params.extend([search,fuzzy])
+        where.append(search_filter)
+        params.extend([search, fuzzy, search, fuzzy])
     where.append("COALESCE(f.merged_into_flavour_id, 0) = 0")
 
     sort_map = {
@@ -855,7 +866,7 @@ def fetch_tvw_flavour_manufacturers(*, limit: int = 1000) -> list[str]:
     db = get_db()
     rows = db.execute(
         f"""
-        SELECT DISTINCT TRIM(COALESCE(brand, '')) AS brand
+        SELECT DISTINCT tvw_manufacturer(brand) AS brand
         FROM flavours f
         WHERE COALESCE(brand, '') != ''
           AND {visible_flavour_sql("f")}

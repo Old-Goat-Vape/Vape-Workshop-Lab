@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from models import cost_catalogue_repo, recipes_repo
+from models import cost_catalogue_repo, inventory_repo, recipes_repo
 from services import catalogue_price_resolver
 
 
@@ -54,9 +54,15 @@ def resolve_ingredients_for_costing(
         manual_price = ovr.get("manual_price_per_ml")
         catalogue_override_id = ovr.get("catalogue_reference_id")
 
+        price_catalogue = catalogue
+        if catalogue_override_id and not any(entry["id"] == catalogue_override_id for entry in catalogue):
+            # A saved supplier choice can still point to its archived reference after a merge.
+            saved_reference = inventory_repo.fetch_reference_basic(catalogue_override_id)
+            if saved_reference is not None:
+                price_catalogue = [saved_reference, *catalogue]
         resolution = catalogue_price_resolver.resolve_price_item(
             ing,
-            catalogue,
+            price_catalogue,
             override_catalogue_id=int(catalogue_override_id) if catalogue_override_id else None,
         )
 

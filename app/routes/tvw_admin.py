@@ -44,7 +44,8 @@ def dashboard():
 def flavour_moderation():
     _require_tvw_admin()
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     status = (request.args.get("status") or "").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
     page = int(page_raw) if page_raw.isdigit() else 1
@@ -69,6 +70,40 @@ def flavour_moderation():
         manufacturers=manufacturers,
         can_destructive=can_perform_destructive_tvw_admin_actions(session.get("role")),
     )
+
+
+@tvw_admin_bp.route("/sensory-suggestions", methods=["GET", "POST"])
+@login_required
+def sensory_suggestions():
+    from services import sensory_suggestion_service as suggestions
+    role = _require_tvw_admin()
+    if request.method == "POST":
+        expected = session.get("sensory_review_token", "")
+        if not expected or not secrets.compare_digest(request.form.get("review_token", "").encode(), expected.encode()):
+            abort(403)
+        request_id = request.form.get("suggestion_id", type=int)
+        if not request_id:
+            abort(400)
+        try:
+            sqlite_retry(lambda: suggestions.review(
+                request_id, int(session["user_id"]), str(role), request.form.get("action"),
+                request.form.get("parent_id", ""), request.form.get("label", ""),
+                request.form.get("target_id", ""),
+            ))
+        except ValueError as exc:
+            flash(str(exc), "warning")
+        else:
+            flash("Descriptor suggestion reviewed.", "success")
+        return redirect(url_for(".sensory_suggestions"), code=303)
+    if "sensory_review_token" not in session:
+        session["sensory_review_token"] = secrets.token_urlsafe(32)
+    total_pages = max(1, (suggestions.pending_count()+29)//30)
+    page = min(total_pages,max(1,request.args.get("page",1,type=int)))
+    choices = suggestions.choices()
+    return render_template("tvw_admin_sensory_suggestions.html",
+                           rows=suggestions.pending_requests(page), choices=choices,
+                           labels=dict(choices), page=page, total_pages=total_pages,
+                           review_token=session["sensory_review_token"])
 
 
 @tvw_admin_bp.get("/flavours/requests")
@@ -115,13 +150,15 @@ def review_flavour_request(request_id):
     page = max(1, request.args.get("page", 1, type=int))
     page_size = 20
     matches, total, total_pages, suggestions = [], 0, 1, False
+    approval = None
     if item["status"] == "pending":
+        approval = flavour_request_service.approval_options(item)
         matches, total, page, total_pages, suggestions = flavour_request_service.search_matches(
             item, search, page=page, page_size=page_size,
         )
     return render_template(
         "tvw_admin_flavour_request_detail.html", item=item, matches=matches, search=search,
-        total=total, page=page, total_pages=total_pages, suggestions=suggestions,
+        total=total, page=page, total_pages=total_pages, suggestions=suggestions, approval=approval,
         first_match=(page - 1) * page_size + 1, last_match=(page - 1) * page_size + len(matches),
         review_token=session["flavour_review_token"],
     )
@@ -167,7 +204,8 @@ def update_flavour(flavour_id: int):
 def flavour_identity_cleanup():
     _require_tvw_admin()
     search = (request.args.get("search") or "").strip()
-    manufacturer = (request.args.get("manufacturer") or "").strip()
+    from config.canonical_library_brands import canonical_library_brand
+    manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     view = (request.args.get("view") or "").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
     page = int(page_raw) if page_raw.isdigit() else 1
@@ -208,8 +246,13 @@ def flavour_merge_pick():
                 target_id=int(tgt_raw),
             )
         )
+    source = tvw_admin_repo.fetch_flavour_identity_bundle(int(src_raw)) if src_raw.isdigit() else None
+    search = request.args.get("search", "").strip()[:160] or (source["canonical_name"] if source else "")
     return render_template(
         "tvw_admin_flavour_merge_pick.html",
+        source=source,
+        search=search,
+        candidates=tvw_admin_repo.search_flavour_merge_targets(source, search) if source else [],
         can_merge=can_perform_destructive_tvw_admin_actions(session.get("role")),
     )
 
@@ -226,32 +269,30 @@ def flavour_merge_compare(source_id: int, target_id: int):
             return redirect(
                 url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
             )
-        action = (request.form.get("action") or "").strip().lower()
-        reason = (request.form.get("reason") or "").strip()
+        token = request.form.get("merge_token", "").encode()
+        expected = session.get("flavour_merge_token", "").encode()
+        if not expected or not secrets.compare_digest(token, expected):
+            abort(403)
+        if request.form.get("action") != "execute_merge" or request.form.get("confirm_merge") != "1":
+            flash("Confirm both entries are the same flavour before merging.", "warning")
+            return redirect(url_for(".flavour_merge_compare", source_id=source_id, target_id=target_id))
+
+        selected = request.form.get("keep_flavour_id", str(target_id))
+        if selected not in {str(source_id), str(target_id)}:
+            abort(400)
+        retire_id, keep_id = (target_id, source_id) if selected == str(source_id) else (source_id, target_id)
+
+        reason = (request.form.get("reason") or "").strip()[:500]
         try:
-            if action == "execute_merge":
-                tvw_admin_repo.execute_flavour_merge_into(
-                    source_flavour_id=source_id,
-                    target_flavour_id=target_id,
-                    actor_user_id=int(session.get("user_id") or 0),
-                    actor_role=str(role or ""),
-                    reason=reason,
-                )
-                flash("Full flavour merge completed. Source row kept as merged alias (not deleted).", "success")
-            elif action == "merge_pointer_only":
-                tvw_admin_repo.set_flavour_merge_pointer_only(
-                    source_flavour_id=source_id,
-                    target_flavour_id=target_id,
-                    actor_user_id=int(session.get("user_id") or 0),
-                    actor_role=str(role or ""),
-                    reason=reason,
-                )
-                flash("Pointer-only merge recorded (notes/reviews moved; no recipe/stash on source).", "success")
-            else:
-                flash("Unknown merge action.", "warning")
-                return redirect(
-                    url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
-                )
+            sqlite_retry(lambda: tvw_admin_repo.execute_flavour_merge_into(
+                source_flavour_id=retire_id,
+                target_flavour_id=keep_id,
+                actor_user_id=int(session["user_id"]),
+                actor_role=str(role or ""),
+                reason=reason,
+                allow_active_mixes=request.form.get('allow_active_mixes') == '1',
+            ))
+            flash("Flavours merged. Linked records are now under the kept flavour.", "success")
         except ValueError as exc:
             flash(str(exc), "warning")
             return redirect(
@@ -263,8 +304,11 @@ def flavour_merge_compare(source_id: int, target_id: int):
     tgt = tvw_admin_repo.fetch_flavour_identity_bundle(target_id)
     if not src or not tgt:
         abort(404)
+    if "flavour_merge_token" not in session:
+        session["flavour_merge_token"] = secrets.token_urlsafe(32)
     return render_template(
         "tvw_admin_flavour_merge.html",
+        merge_token=session["flavour_merge_token"],
         source=src,
         target=tgt,
         can_merge=can_merge,
@@ -657,3 +701,49 @@ def reset_user_password(user_id: int):
     )
     return redirect(url_for("tvw_admin.user_moderation_detail", user_id=user_id))
 
+
+
+@tvw_admin_bp.route('/flavours/merge-batch', methods=['GET', 'POST'])
+@login_required
+def flavour_merge_batch():
+    _require_tvw_admin()
+    from db import get_db
+    from models.recipes_repo import transaction
+    from config.canonical_library_brands import canonical_library_brand
+    from services.catalogue_cleanup_service import duplicate_plan, consolidate_groups
+    manufacturer = canonical_library_brand(request.values.get('manufacturer', ''))
+    allow_active_mixes = request.values.get('allow_active_mixes') == '1'
+    can_merge = can_perform_destructive_tvw_admin_actions(session.get('role'))
+    if request.method == 'POST':
+        if not can_merge:
+            abort(403)
+        expected = session.get('flavour_batch_token', '')
+        if not expected or not secrets.compare_digest(expected, request.form.get('batch_token', '')):
+            abort(403)
+        selected = request.form.getlist('group')
+        if request.form.get('confirm') != '1' or not 1 <= len(selected) <= 25 or len(set(selected)) != len(selected):
+            flash('Confirm the selection and choose one to 25 groups.', 'warning')
+            return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer, allow_active_mixes='1' if allow_active_mixes else '0'))
+        def apply():
+            with transaction(immediate=True) as db:
+                plans = {p['fingerprint']: p for p in duplicate_plan(db, allow_active_mixes=allow_active_mixes)}
+                if any(key not in plans for key in selected):
+                    raise ValueError('Catalogue changed since preview; review a fresh plan.')
+                results = consolidate_groups(db, [plans[key] for key in selected], actor_user_id=int(session['user_id']), actor_role=session.get('role'), current_plans=list(plans.values()), allow_active_mixes=allow_active_mixes)
+                from services.flavor_recipe_analytics_service import recompute_recipe_analytics
+                recompute_recipe_analytics(apply=True, commit=False)
+                return results
+        try:
+            results = sqlite_retry(apply)
+            flash(f"Merged {sum(len(r['source_ids']) for r in results)} duplicate entries in {len(results)} groups. Linked data preserved.", 'success')
+        except ValueError as exc:
+            flash(str(exc), 'warning')
+        return redirect(url_for('.flavour_merge_batch', manufacturer=manufacturer, allow_active_mixes='1' if allow_active_mixes else '0'))
+    plans = duplicate_plan(get_db(), allow_active_mixes=allow_active_mixes)
+    if manufacturer:
+        plans = [p for p in plans if p['brand'] == manufacturer]
+    if 'flavour_batch_token' not in session:
+        session['flavour_batch_token'] = secrets.token_urlsafe(32)
+    return render_template('tvw_admin_merge_batch.html', plans=plans, manufacturer=manufacturer,
+        manufacturers=tvw_admin_repo.list_flavour_manufacturers(), can_merge=can_merge,
+        batch_token=session['flavour_batch_token'], allow_active_mixes=allow_active_mixes), 200, {'Cache-Control': 'private, no-store'}

@@ -269,6 +269,7 @@
     <div class="row-usage" aria-live="polite">
       <span class="row-usage-text"></span>
       <button type="button" class="row-use-average btn btn-sm btn-outline-info" hidden>Use average</button>
+      <p class="row-personal-contribution w-100 mb-1 small" hidden></p>
       <details class="row-review-knowledge w-100" hidden><summary>Reviewer guidance</summary><div class="row-review-facts py-2"></div></details>
     </div>
   </div>
@@ -299,8 +300,8 @@
     hasErrors: {{ (form_errors|length > 0)|tojson }}
   };
 </script>
-<script src="{{ url_for('static', filename='tvw-flavour-usage.js') }}"></script>
-<script src="{{ url_for('static', filename='tvw-recipe-builder.js') }}"></script>
+<script src="{{ url_for('static', filename='tvw-flavour-usage.js', v=2) }}"></script>
+<script src="{{ url_for('static', filename='tvw-recipe-builder.js', v=2) }}"></script>
 <script src="{{ url_for('static', filename='tvw-photo-upload.js') }}"></script>
 <script src="{{ url_for('static', filename='tvw-recipe-story.js') }}"></script>
 <script>

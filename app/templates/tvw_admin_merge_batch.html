@@ -1,0 +1,22 @@
+{% extends 'base_public.html' %}
+{% block title %}Bulk flavour merge | TVW Admin<script src="{{ url_for('static',filename='tvw-bulk-merge.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<div class="container py-4">
+<h1>Bulk merge exact duplicates</h1>
+<p>Review whole groups together. Only matching manufacturer, product and product-line identities appear here. Versions remain distinct, except reviewed original/V1 aliases. Nothing is merged until you select groups and confirm.</p>
+<a href="{{ url_for('tvw_admin.flavour_identity_cleanup', manufacturer=manufacturer) }}">Back to cleanup</a>
+<form method="get" class="my-3"><label for="manufacturer">Manufacturer</label><select id="manufacturer" name="manufacturer" class="form-select"><option value="">All manufacturers</option>{% for m in manufacturers %}<option value="{{ m }}" {% if m==manufacturer %}selected{% endif %}>{{ m }}</option>{% endfor %}</select><label class="d-block my-2"><input type="checkbox" name="allow_active_mixes" value="1" {% if allow_active_mixes %}checked{% endif %}> Include groups used by unfinished mixes (preserve saved bench snapshots)</label><button class="btn btn-outline-light mt-2">Filter</button></form>
+<p>{{ plans|length }} candidate groups. Merge up to 25 groups at a time. Groups with warnings require individual review.</p>
+<form method="post" id="batchMergeForm">{% if can_merge and plans %}<button class="btn btn-outline-warning my-2" type="button" id="selectBatch">Select first 25 available groups</button> <button class="btn btn-outline-secondary" type="button" id="clearBatch">Clear selection</button><p id="batchSelection" role="status">No groups selected.</p>{% endif %}<input type="hidden" name="batch_token" value="{{ batch_token }}"><input type="hidden" name="manufacturer" value="{{ manufacturer }}"><input type="hidden" name="allow_active_mixes" value="{{ '1' if allow_active_mixes else '0' }}">
+{% for p in plans %}<section class="card card-body my-3">
+<h2 class="h5">{% if can_merge and not p.issues %}<input type="checkbox" name="group" value="{{ p.fingerprint }}" aria-label="Merge {{ p.brand }} {{ p.name }}">{% endif %} {{ p.brand }} · {{ p.name }}</h2>
+<p><strong>Keep #{{ p.target_id }}</strong> · Combine {{ p.source_ids|length }} duplicates. A priced entry is preferred, then the oldest ID.</p>
+<ul>{% for row in p.rows %}<li>#{{ row.id }} · {{ row.brand }} · {{ row.canonical_name }}{% if row.id==p.target_id %} <strong>— kept entry</strong>{% endif %}</li>{% endfor %}</ul>
+{% if p.issues %}<ul class="text-warning">{% for issue in p.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
+<a href="{{ url_for('tvw_admin.flavour_merge_compare',source_id=p.source_ids[0],target_id=p.target_id) }}">Compare individually / choose another kept entry</a>
+</section>{% else %}<p>No exact duplicate groups for this filter.</p>{% endfor %}
+{% if can_merge and plans %}<label class="d-block my-3"><input type="checkbox" name="confirm" value="1" required> I have reviewed the selected groups and confirm they contain the same concentrates.{% if allow_active_mixes %} I also confirm the active-mix override; saved steps and recovery snapshots must remain unchanged.{% endif %}</label><p>Recipes, stock, notebooks, tests and reviews use the existing merge process. Duplicate entries remain as aliases. The complete selection is checked again before any changes; a failed batch is rolled back.</p><button class="btn btn-warning">Merge selected groups</button>{% endif %}
+</form></div>
+<script src="{{ url_for('static',filename='tvw-bulk-merge.js') }}" defer></script>
+{% endblock %}

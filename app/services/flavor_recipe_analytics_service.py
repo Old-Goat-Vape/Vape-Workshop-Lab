@@ -434,6 +434,7 @@ def recompute_recipe_analytics(
     apply: bool,
     mode: str = "all",
     reference_id: Optional[int] = None,
+    commit: bool = True,
 ) -> Dict[str, Any]:
     """
     mode: 'all' | 'usage' | 'pairings'
@@ -495,7 +496,8 @@ def recompute_recipe_analytics(
                 "DELETE FROM flavor_pairings WHERE reference_id_a = ? OR reference_id_b = ?",
                 (rid, rid),
             )
-            db.commit()
+            if commit:
+                db.commit()
             return summary
 
         if mode in ("all", "usage"):
@@ -531,7 +533,8 @@ def recompute_recipe_analytics(
                         """,
                         pr,
                     )
-        db.commit()
+        if commit:
+            db.commit()
         return summary
 
     # Full recompute
@@ -568,7 +571,8 @@ def recompute_recipe_analytics(
                 pr,
             )
 
-    db.commit()
+    if commit:
+        db.commit()
     return summary
 
 
