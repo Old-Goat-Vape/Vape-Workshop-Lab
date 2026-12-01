@@ -1,0 +1,57 @@
+{% extends "base_public.html" %}
+{% block title %}Sensory Lab moderation | TVW Admin{% endblock %}
+{% block content %}
+<section class="tvw-page">
+  <div class="d-flex flex-wrap align-items-center justify-content-between mb-3">
+    <h1 class="h3">Sensory Lab suggestions</h1>
+    <a class="btn btn-outline-light" href="{{ url_for('tvw_admin.dashboard') }}">Admin Console</a>
+  </div>
+  <p>Approve a new term, edit its proposed label or placement before approval, match an existing term, or decline. Only approved additions change the wheel.</p>
+  {% for item in rows %}
+    <article class="card card-body mb-3 text-break">
+      <h2 class="h5">{{ item.label }}</h2>
+      <p class="small text-secondary">{{ item.username or 'Former member' }} · {{ item.created_at[:10] }} · {{ labels.get(item.parent_id,item.parent_id) }}</p>
+      {% if item.reason %}<p style="white-space:pre-wrap">{{ item.reason }}</p>{% endif %}
+      <details class="mb-2">
+        <summary class="fw-semibold">Approve a new descriptor</summary>
+        <form method="post" class="mt-2">
+          <input type="hidden" name="review_token" value="{{ review_token }}">
+          <input type="hidden" name="suggestion_id" value="{{ item.id }}">
+          <label class="form-label" for="label-{{ item.id }}">Approved label</label>
+          <input class="form-control mb-2" id="label-{{ item.id }}" name="label" maxlength="80" required value="{{ item.label }}">
+          <label class="form-label" for="parent-{{ item.id }}">Approved branch</label>
+          <select class="form-select mb-2" id="parent-{{ item.id }}" name="parent_id" required>
+            {% for key,path in choices %}<option value="{{ key }}" {% if key==item.parent_id %}selected{% endif %}>{{ path }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-warning" name="action" value="add">Approve and add</button>
+        </form>
+      </details>
+      <details class="mb-3">
+        <summary class="fw-semibold">Match to an existing descriptor</summary>
+        <form method="post" class="mt-2">
+          <input type="hidden" name="review_token" value="{{ review_token }}">
+          <input type="hidden" name="suggestion_id" value="{{ item.id }}">
+          <label class="form-label" for="target-{{ item.id }}">Existing descriptor</label>
+          <select class="form-select mb-2" id="target-{{ item.id }}" name="target_id" required>
+            <option value="">Choose a descriptor…</option>
+            {% for key,path in choices %}<option value="{{ key }}">{{ path }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-outline-info" name="action" value="match">Match existing term</button>
+        </form>
+      </details>
+      <form method="post">
+        <input type="hidden" name="review_token" value="{{ review_token }}">
+        <input type="hidden" name="suggestion_id" value="{{ item.id }}">
+        <button class="btn btn-outline-danger" name="action" value="decline">Decline suggestion</button>
+      </form>
+    </article>
+  {% else %}<p>No sensory descriptor suggestions awaiting review.</p>{% endfor %}
+  {% if total_pages>1 %}
+  <nav class="d-flex gap-2 align-items-center" aria-label="Suggestion pages">
+    {% if page>1 %}<a class="btn btn-outline-light" href="{{ url_for('tvw_admin.sensory_suggestions',page=page-1) }}">Previous</a>{% endif %}
+    <span>Page {{ page }} of {{ total_pages }}</span>
+    {% if page<total_pages %}<a class="btn btn-outline-light" href="{{ url_for('tvw_admin.sensory_suggestions',page=page+1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}

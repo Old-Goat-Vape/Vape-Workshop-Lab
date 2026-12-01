@@ -7,6 +7,7 @@
     <h1 class="h4 mb-0">Flavour identity cleanup</h1>
     <div class="d-flex gap-2 flex-wrap">
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_moderation') }}">Flavour list</a>
+      <a class="btn btn-sm btn-warning" href="{{ url_for('tvw_admin.flavour_merge_batch', manufacturer=manufacturer) }}">Bulk merge exact duplicates</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick', return_to=return_to) }}">Merge by ID</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.dashboard') }}">Dashboard</a>
     </div>

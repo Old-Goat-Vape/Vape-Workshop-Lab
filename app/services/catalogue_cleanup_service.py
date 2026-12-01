@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from collections import defaultdict
 
 from config.catalogue_identity import canonical_item, recipe_flavour_sql, visible_flavour_sql
@@ -177,7 +178,42 @@ def _apply_validated_category_correction(db, current, *, actor_user_id, actor_ro
     }
 
 
-def duplicate_plan(db):
+def active_guided_sessions_for_refs(db, reference_ids):
+    """Cancelled production batches cannot resume and are not live merge blockers."""
+    placeholders = ','.join('?' for _ in reference_ids)
+    cancelled = ""
+    if _table_exists(db, 'production_job_batches'):
+        cancelled = "AND NOT EXISTS (SELECT 1 FROM production_job_batches pb WHERE pb.guided_mix_session_id=m.id AND pb.status='cancelled')"
+    return db.execute(f"""SELECT DISTINCT m.id,m.result_json FROM mix_sessions m
+        JOIN recipe_items i ON i.version_id=m.recipe_version_id
+        WHERE m.completed_at IS NULL AND m.abandoned_at IS NULL AND m.mode='guided'
+          AND i.ingredient_id IN ({placeholders}) {cancelled}""", tuple(reference_ids)).fetchall()
+
+
+def validate_active_mix_snapshots(db, reference_ids):
+    """An override never edits an active bench; require its frozen formula and steps."""
+    sessions = active_guided_sessions_for_refs(db, reference_ids)
+    for row in sessions:
+        try:
+            meta = json.loads(row['result_json'] or '{}')
+        except (ValueError, TypeError):
+            meta = {}
+        if not isinstance(meta, dict) or not isinstance(meta.get('recovery_formula'), list) or not meta['recovery_formula'] or not meta.get('planned_composition'):
+            raise ValueError(f"Mix #{row['id']} has no complete frozen formula. It cannot be overridden safely.")
+        try:
+            valid = all(isinstance(item, dict) and item.get('step_type') == 'add_ingredient'
+                and item.get('name') and all(math.isfinite(float(item[k])) and float(item[k]) >= 0
+                    for k in ('ml', 'target_grams')) for item in meta['recovery_formula'])
+        except (KeyError, TypeError, ValueError):
+            valid = False
+        if not valid:
+            raise ValueError(f"Mix #{row['id']} has an invalid frozen formula; review it before merging.")
+        if not db.execute('SELECT 1 FROM mix_session_steps WHERE mix_session_id=? LIMIT 1', (row['id'],)).fetchone():
+            raise ValueError(f"Mix #{row['id']} has no saved steps. It cannot be overridden safely.")
+    return [row['id'] for row in sessions]
+
+
+def duplicate_plan(db, *, allow_active_mixes=False):
     groups = defaultdict(list)
     for row in db.execute(
         "SELECT * FROM flavours WHERE COALESCE(merged_into_flavour_id,0)=0 "
@@ -234,15 +270,15 @@ def duplicate_plan(db):
                 issues.append(
                     f"Ingredient {ref_id} is shared with a catalogue entry outside this group"
                 )
-            active_mix = db.execute(
-                "SELECT 1 FROM mix_sessions ms JOIN recipe_items ri ON ri.version_id=ms.recipe_version_id "
-                "WHERE ms.completed_at IS NULL AND ms.abandoned_at IS NULL AND ms.mode='guided' AND ri.ingredient_id=? LIMIT 1",
-                (ref_id,),
-            ).fetchone()
+            active_mix = active_guided_sessions_for_refs(db, [ref_id])
             if active_mix:
-                issues.append(
-                    f"Ingredient {ref_id} is used by an unfinished guided mix"
-                )
+                if allow_active_mixes:
+                    try:
+                        validate_active_mix_snapshots(db, [ref_id])
+                    except ValueError as exc:
+                        issues.append(str(exc))
+                else:
+                    issues.append(f"Ingredient {ref_id} is used by an unfinished guided mix")
         payload = {
             "identity": key,
             "brand": brand,
@@ -268,6 +304,36 @@ def consolidate_group(db, plan, *, actor_user_id, actor_role):
         raise ValueError("Catalogue changed since preview; generate a fresh plan.")
     if current["issues"]:
         raise ValueError("; ".join(current["issues"]))
+    return _consolidate_validated_group(db, current, actor_user_id=actor_user_id, actor_role=actor_role)
+
+
+def consolidate_groups(db, plans, *, actor_user_id, actor_role, current_plans=None, allow_active_mixes=False):
+    """Validate the whole selection against one snapshot before modifying any group."""
+    if not plans or len(plans) > 25:
+        raise ValueError("Select between one and 25 groups per batch.")
+    current = {p['identity']: p for p in (duplicate_plan(db, allow_active_mixes=allow_active_mixes) if current_plans is None else current_plans)}
+    validated = []
+    seen = set()
+    for plan in plans:
+        item = current.get(plan['identity'])
+        if plan['identity'] in seen or not item or item['fingerprint'] != plan['fingerprint']:
+            raise ValueError("Catalogue changed since preview; generate a fresh plan.")
+        if item['issues']:
+            raise ValueError('; '.join(item['issues']))
+        seen.add(plan['identity'])
+        validated.append(item)
+    if allow_active_mixes:
+        if actor_role not in {'Master', 'Old Goat'}:
+            raise ValueError('Only Master or Old Goat may override active mixes.')
+        for p in validated:
+            sessions = validate_active_mix_snapshots(db, {r['source_flavor_ref_id'] for r in p['rows']})
+            if sessions:
+                db.execute("INSERT INTO tvw_admin_audit_logs(actor_user_id,actor_role,action,target_type,target_id,reason,details_json) VALUES(?,?,'catalogue_active_mix_override','flavour',?,'Saved bench snapshots preserved',?)",
+                    (actor_user_id, actor_role, p['target_id'], json.dumps({'session_ids': sessions})))
+    return [_consolidate_validated_group(db, p, actor_user_id=actor_user_id, actor_role=actor_role) for p in validated]
+
+
+def _consolidate_validated_group(db, current, *, actor_user_id, actor_role):
     target_id = current["target_id"]
     target = next(r for r in current["rows"] if r["id"] == target_id)
     _merge_entries(db, current["rows"], target, actor_user_id=actor_user_id, reason="Exact identity catalogue cleanup")
@@ -455,7 +521,7 @@ def _merge_entries(db, rows, target, *, actor_user_id, reason):
     return recipe_items, stash_rows
 
 
-def merge_pair(db, *, source_id, target_id, actor_user_id, actor_role, reason=""):
+def merge_pair(db, *, source_id, target_id, actor_user_id, actor_role, reason="", allow_active_mixes=False):
     rows = {row["id"]: dict(row) for row in db.execute("SELECT * FROM flavours WHERE id IN (?,?)", (source_id, target_id))}
     if source_id not in rows or target_id not in rows:
         raise ValueError("Source or target flavour not found.")
@@ -475,12 +541,13 @@ def merge_pair(db, *, source_id, target_id, actor_user_id, actor_role, reason=""
             (source_ref, source_id),
         ).fetchone():
             raise ValueError("The source ingredient is shared with another catalogue entry. Review those links first.")
-        if db.execute(
-            "SELECT 1 FROM mix_sessions m JOIN recipe_items i ON i.version_id=m.recipe_version_id "
-            "WHERE m.completed_at IS NULL AND m.abandoned_at IS NULL AND m.mode='guided' AND i.ingredient_id IN (?,?) LIMIT 1",
-            (source_ref, target_ref),
-        ).fetchone():
-            raise ValueError("Finish or abandon the guided mix using these flavours before merging.")
+        if active_guided_sessions_for_refs(db, [source_ref, target_ref]):
+            if not allow_active_mixes:
+                raise ValueError("Finish or abandon the guided mix using these flavours before merging.")
+            if actor_role not in {'Master', 'Old Goat'}:
+                raise ValueError('Only Master or Old Goat may override active mixes.')
+            validate_active_mix_snapshots(db, [source_ref, target_ref])
+            reason = '[Active-mix override; saved bench snapshots preserved] ' + reason
     reason = reason.strip() or "Confirmed catalogue duplicate"
     recipe_items, stash_rows = _merge_entries(db, [source], target, actor_user_id=actor_user_id, reason=reason)
     details = {

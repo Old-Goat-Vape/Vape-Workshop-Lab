@@ -1,0 +1,45 @@
+{% extends "base_public.html" %}
+{% block title %}Sensory Lab suggestions | TVW{% endblock %}
+{% block content %}
+<section class="tvw-page">
+  <div class="d-flex flex-wrap align-items-center justify-content-between mb-3">
+    <h1 class="h3">Sensory Lab <span class="badge text-bg-warning">BETA</span></h1>
+    <a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_flavours') }}">Flavour Library</a>
+  </div>
+  <form method="post" class="card card-body mb-4">
+    <h2 class="h5">Suggest a missing descriptor</h2>
+    <p>Help us improve the shared sensory vocabulary. Your suggestion and explanation will be sent to the admins, not published as a tasting. Keep private tasting details in your notebook.</p>
+    {% if error %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% endif %}
+    <input type="hidden" name="request_token" value="{{ request_token }}">
+    <div class="mb-3">
+      <label for="sensoryParent" class="form-label">Existing family or branch</label>
+      <select class="form-select" id="sensoryParent" name="parent_id" required>
+        <option value="">Choose a branch…</option>
+        {% for key,path in choices %}<option value="{{ key }}" {% if values.parent_id==key %}selected{% endif %}>{{ path }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="mb-3">
+      <label for="sensoryLabel" class="form-label">Missing descriptor</label>
+      <input class="form-control" id="sensoryLabel" name="label" maxlength="80" required value="{{ values.label }}">
+    </div>
+    <div class="mb-3">
+      <label for="sensoryReason" class="form-label">Why is this term useful? (optional)</label>
+      <textarea class="form-control" id="sensoryReason" name="reason" maxlength="1000" rows="4">{{ values.reason }}</textarea>
+      <small class="text-secondary">You can also explain why another branch would be a better fit.</small>
+    </div>
+    <div><button class="btn btn-warning" type="submit">Send suggestion</button></div>
+  </form>
+  <h2 class="h5">Your recent suggestions</h2>
+  {% if rows %}
+    <ul class="list-group">
+      {% for item in rows %}
+      <li class="list-group-item text-break">
+        <strong>{{ item.label }}</strong> · {{ labels.get(item.parent_id,item.parent_id) }}
+        <div>{{ {'pending':'Awaiting review','added':'Added to wheel','matched':'Matched to existing descriptor','declined':'Declined'}[item.status] }}
+        {% if item.resolved_id %} · {{ labels.get(item.resolved_id,item.resolved_id) }}{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ul>
+  {% else %}<p>No suggestions yet.</p>{% endif %}
+</section>
+{% endblock %}

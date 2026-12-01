@@ -75,6 +75,42 @@ def canonical_item(brand, name, category="Flavor"):
     return cb, clean, key
 
 
+def merged_identity_targets(db):
+    """Retired names remain import aliases, including across later merge chains."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flavours'").fetchone():
+        return {}
+    rows = {r['id']: dict(r) for r in db.execute('SELECT * FROM flavours')}
+    references = {r['id']: dict(r) for r in db.execute('SELECT * FROM flavor_reference')}
+    result = {}
+    for source in rows.values():
+        if not source.get('merged_into_flavour_id'):
+            continue
+        target, seen = source, set()
+        while target.get('merged_into_flavour_id'):
+            if target['id'] in seen:
+                raise CatalogueIdentityConflict('Circular flavour merge alias; review the catalogue.')
+            seen.add(target['id'])
+            target = rows.get(target['merged_into_flavour_id'])
+            if not target:
+                raise CatalogueIdentityConflict('Missing merged flavour target; review the catalogue.')
+        ref = references.get(target.get('source_flavor_ref_id'))
+        if not ref or not ref.get('active', 1) or target.get('is_invalid') or target.get('is_hidden'):
+            raise CatalogueIdentityConflict('Merged flavour target is unavailable; review before importing.')
+        aliases = [(source['brand'], source['canonical_name'], source['category'])]
+        old_ref = references.get(source.get('source_flavor_ref_id'))
+        if old_ref:
+            aliases.append((old_ref['brand'], old_ref['name'], old_ref['category']))
+        for b, n, c in aliases:
+            key = canonical_item(b, n, c)[2]
+            if key is None:
+                continue
+            value = (target['id'], ref['id'])
+            if key in result and result[key] != value:
+                raise CatalogueIdentityConflict('Conflicting flavour aliases; review before importing.')
+            result[key] = value
+    return result
+
+
 def reference_identity_index(db):
     """Build once per import batch; prefer priced references among legacy duplicates."""
     rows = db.execute(
@@ -86,6 +122,7 @@ def reference_identity_index(db):
         key = canonical_item(row["brand"], row["name"], row["category"])[2]
         if key is not None:
             result.setdefault(key, int(row["id"]))
+    result.update({key: value[1] for key, value in merged_identity_targets(db).items()})
     return result
 
 
@@ -99,6 +136,7 @@ def register_catalogue_functions(db):
     from config.catalogue_product_policy import recipe_product_allowed
     from config.flavour_search import search_score
     from config.recipe_quality import is_reference_collection
+    db.create_function("tvw_manufacturer", 1, lambda brand: canonical_library_brand(brand or ""), deterministic=True)
     db.create_function("tvw_reference_collection", 1, is_reference_collection, deterministic=True)
 
     db.create_function("tvw_flavour_search_score", 4, search_score, deterministic=True)

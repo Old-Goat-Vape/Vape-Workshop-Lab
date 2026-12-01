@@ -56,7 +56,7 @@
       try {
         const usage = await this.fetchUsage(id);
         if (sequence !== this.sequence || !this.row.isConnected || Number(this.id.value) !== id) return;
-        this.onKnowledge(this.row, usage.knowledge || null);
+        this.onKnowledge(this.row, usage.knowledge || null, usage.personalContribution || null);
         const average = usage.average;
         const count = usage.count;
         if (!Number.isFinite(average) || average <= 0 || average > 100 || !Number.isInteger(count) || count <= 0) {
