@@ -59,6 +59,43 @@ class RecipeSharingTests(unittest.TestCase):
             self.assertEqual(get_db().execute('SELECT COUNT(*) FROM recipe_access_audit').fetchone()[0],2)
             self.assertEqual(sharing.search_users('%',1),[])
 
+    def test_suggestions_find_partial_and_variant_spellings_without_granting_access(self):
+        url = "/recipes/1/sharing/suggestions"
+        with base.flask_app.app_context():
+            db = get_db()
+            for user_id, username, status in [
+                (5, "Santa’s Lil Helper", "Active"),
+                (6, "PaulyWallnutsToo", "Active"),
+                (7, "PaulyBlocked", "Disabled"),
+            ]:
+                db.execute(
+                    "INSERT INTO users(id,username,password_hash,role,status) VALUES(?,?,'x','member',?)",
+                    (user_id, username, status),
+                )
+            db.commit()
+
+        response = self.client.get(url, query_string={"q": "santas lil"})
+        self.assertEqual(response.json, {"matches": [{"id": 5, "username": "Santa’s Lil Helper"}]})
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        typo_match = self.client.get(url, query_string={"q": "PaulyWalnuts"}).json["matches"]
+        self.assertEqual(typo_match[0], {"id": 3, "username": "PaulyWallnuts"})
+        partial = self.client.get(url, query_string={"q": "PAULY"}).json["matches"]
+        self.assertEqual([item["id"] for item in partial], [3, 6])
+        self.assertEqual(self.client.get(url + "?q=me").json, {"matches": []})
+
+        page = self.client.get("/recipes/1/sharing", query_string={"q": "PaulyWallnuts", "recipient": 3})
+        forms = BeautifulSoup(page.data, "html.parser").select('form[method="post"] input[name="user_id"]')
+        self.assertEqual([field["value"] for field in forms], ["3"])
+        with base.flask_app.app_context():
+            self.assertIsNone(sharing.access(1, 3))
+
+        self.grant("edit")
+        self.login(3)
+        self.assertEqual(self.client.get(url + "?q=pauly").status_code, 404)
+        with self.client.session_transaction() as session:
+            session.clear()
+        self.assertEqual(self.client.get(url + "?q=pauly").status_code, 302)
+
     def test_view_mix_grant_never_makes_recipe_public_or_shares_private_notebook(self):
         self.login(3)
         self.assertIn(self.client.get('/recipes/1').status_code,(302,404))

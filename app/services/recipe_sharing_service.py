@@ -1,4 +1,7 @@
 """Owner-controlled recipe access. Grants never change recipe visibility."""
+from difflib import SequenceMatcher
+from unicodedata import normalize
+
 from db import get_db
 from models import users_repo
 
@@ -51,15 +54,50 @@ def recipients(recipe_id,actor_id):
         WHERE ra.recipe_id=? AND ra.revoked_at IS NULL ORDER BY u.username COLLATE NOCASE""",(recipe_id,))]
 
 
-def search_users(query,actor_id):
-    query=str(query or '').strip()[:80]
-    if len(query)<2:return []
-    escaped=query.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-    rows=get_db().execute("""SELECT id,username FROM users WHERE id!=? AND username LIKE ? ESCAPE '\\'
-        AND LOWER(COALESCE(status,''))!='disabled' AND COALESCE(is_banned,0)=0 AND COALESCE(is_suspended,0)=0
-        AND LOWER(COALESCE(moderation_status,'active')) NOT IN ('banned','suspended')
-        ORDER BY username COLLATE NOCASE LIMIT 10""",(actor_id,'%'+escaped+'%')).fetchall()
-    return [dict(r) for r in rows]
+def _username_key(value):
+    return "".join(char for char in normalize("NFKD", value.casefold()) if char.isalnum())
+
+
+def search_users(query, actor_id, *, recipient_id=None):
+    query = str(query or "").strip()[:80]
+    if len(query) < 2 or (recipient_id is not None and not 0 < recipient_id < 2**63):
+        return []
+    folded = query.casefold()
+    key = _username_key(query)
+
+    def score(username):
+        if username.casefold() == folded:
+            return 5
+        if recipient_id is not None:
+            return 0
+        if len(key) < 2:
+            return 2 if folded in username.casefold() else 0
+        candidate = _username_key(username)
+        if candidate == key:
+            return 4
+        if candidate.startswith(key):
+            return 3
+        if key in candidate:
+            return 2
+        if len(key) >= 5 and abs(len(key) - len(candidate)) <= 2:
+            if SequenceMatcher(None, key, candidate, autojunk=False).ratio() >= 0.85:
+                return 1
+        return 0
+
+    db = get_db()
+    db.create_function("tvw_username_match", 1, score, deterministic=True)
+    rows = db.execute("""
+        SELECT id, username, tvw_username_match(username) AS score
+        FROM users
+        WHERE id != ? AND (? IS NULL OR id = ?)
+          AND LOWER(TRIM(COALESCE(status,''))) != 'disabled'
+          AND COALESCE(is_banned,0) = 0 AND COALESCE(is_suspended,0) = 0
+          AND LOWER(TRIM(COALESCE(moderation_status,'active'))) NOT IN ('banned','suspended')
+          AND tvw_username_match(username) > 0
+        ORDER BY score DESC, username COLLATE NOCASE, id
+        LIMIT 10
+    """, (actor_id, recipient_id, recipient_id)).fetchall()
+    return [{"id": row["id"], "username": row["username"]} for row in rows]
 
 
 def change(recipe_id,actor_id,recipient_id,permission):
