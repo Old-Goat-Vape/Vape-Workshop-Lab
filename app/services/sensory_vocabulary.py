@@ -1,7 +1,7 @@
 """TVW Sensory Lab beta vocabulary. IDs are permanent; paths are presentation only."""
 from math import cos, sin, pi
 
-VOCABULARY_VERSION = 2
+VOCABULARY_VERSION = 3
 # (stable descriptor ID, display label, parent ID, wheel colour)
 NODES = (
     ("fruit", "Fruit", None, "#a83e4c"),
@@ -14,6 +14,8 @@ NODES = (
     ("fruit.citrus.yuzu", "Yuzu", "fruit.citrus", None),
     ("fruit.berry", "Berry", "fruit", None),
     ("fruit.berry.strawberry", "Strawberry", "fruit.berry", None),
+    ("fruit.berry.strawberry.wild", "Wild / Alpine strawberry", "fruit.berry.strawberry", None),
+    ("fruit.berry.strawberry.cultivated", "Cultivated strawberry", "fruit.berry.strawberry", None),
     ("fruit.berry.raspberry", "Raspberry", "fruit.berry", None),
     ("fruit.berry.blueberry", "Blueberry", "fruit.berry", None),
     ("fruit.berry.blackberry", "Blackberry", "fruit.berry", None),
