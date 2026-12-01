@@ -5,11 +5,12 @@
 <div class="tvw-page">
   <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
     <h1 class="h4 mb-0">Find a flavour to keep</h1>
-    <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_identity_cleanup') }}">Cleanup list</a>
+    <a class="btn btn-sm btn-outline-light" href="{{ return_to or url_for('tvw_admin.flavour_identity_cleanup') }}">Cleanup list</a>
   </div>
   {% if source %}
     <p>Merge <strong>{{ source.brand }} · {{ source.canonical_name }}</strong> into another flavour.</p>
     <form class="d-flex flex-wrap align-items-end gap-2 mb-3" method="get">
+      {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
       <input type="hidden" name="source" value="{{ source.id }}">
       <div>
         <label class="form-label" for="mergeSearch">Name or manufacturer</label>
@@ -19,7 +20,7 @@
     </form>
     <div class="list-group mb-3">
       {% for row in candidates %}
-        <a class="list-group-item list-group-item-action" href="{{ url_for('tvw_admin.flavour_merge_compare', source_id=source.id, target_id=row.id) }}">
+        <a class="list-group-item list-group-item-action" href="{{ url_for('tvw_admin.flavour_merge_compare', source_id=source.id, target_id=row.id, return_to=return_to) }}">
           {{ row.brand }} · {{ row.canonical_name }} (#{{ row.id }})
           {% if row.exact_match %}<span class="badge text-bg-warning">Same catalogue identity</span>{% endif %}
         </a>
@@ -32,6 +33,7 @@
     <summary class="mb-2">Compare by ID</summary>
   <p class="small text-secondary">Source is merged <strong>into</strong> target. Recipe lines use <code>flavor_reference</code> ids linked on each row.</p>
   <form class="card card-body shadow-sm" method="get" action="{{ url_for('tvw_admin.flavour_merge_pick') }}">
+    {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
     <div class="row g-2 align-items-end">
       <div class="col-6 col-md-3">
         <label class="form-label small">Source catalogue id (duplicate)</label>

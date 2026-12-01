@@ -98,6 +98,22 @@ class FlavourConsolidationTests(unittest.TestCase):
         })
         self.assertIn(b"Saved quantity kept", preview.data)
 
+    def test_merge_returns_to_filtered_cleanup_list(self):
+        self.seed()
+        cleanup = "/admin/flavours/cleanup"
+        original = self.client.get(cleanup, query_string={"search": "Vannila", "manufacturer": "Test", "view": "active"})
+        pick_url = BeautifulSoup(original.data, "html.parser").find("a", string="Find a match")["href"]
+        picker = self.client.get(pick_url + "&search=Vanilla")
+        compare_url = BeautifulSoup(picker.data, "html.parser").select_one('a[href^="/admin/flavours/merge/1/2"]')["href"]
+        token = BeautifulSoup(self.client.get(compare_url).data, "html.parser").select_one('input[name="merge_token"]')["value"]
+        result = self.client.post(compare_url, data={
+            "action": "execute_merge", "confirm_merge": "1", "merge_token": token,
+        })
+        self.assertEqual(result.headers["Location"], cleanup + "?search=Vannila&manufacturer=Test&view=active&page=1")
+        last_page = self.client.get(cleanup, query_string={"page": 2, "view": "active"})
+        self.assertEqual(last_page.status_code, 302)
+        self.assertIn("page=1", last_page.headers["Location"])
+
     def test_can_keep_either_entry_without_swapping_comparison(self):
         self.seed()
         self.assertEqual(self.confirm(keep_id="999").status_code, 400)

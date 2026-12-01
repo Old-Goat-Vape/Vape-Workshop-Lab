@@ -8,7 +8,7 @@
     <div class="d-flex gap-2 flex-wrap">
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_moderation') }}">Flavour list</a>
       <a class="btn btn-sm btn-warning" href="{{ url_for('tvw_admin.flavour_merge_batch', manufacturer=manufacturer) }}">Bulk merge exact duplicates</a>
-      <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick') }}">Merge by ID</a>
+      <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick', return_to=return_to) }}">Merge by ID</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.dashboard') }}">Dashboard</a>
     </div>
   </div>
@@ -77,7 +77,7 @@
             <td>{% if row.dup_group_size > 1 %}<span class="badge text-bg-info">{{ row.dup_group_size }}</span>{% else %}—{% endif %}</td>
             <td>
               {% if not row.merged_into_flavour_id %}
-                <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick', source=row.id) }}">Find a match</a>
+                <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_merge_pick', source=row.id, return_to=return_to) }}">Find a match</a>
               {% endif %}
             </td>
           </tr>

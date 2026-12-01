@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+from urllib.parse import parse_qsl, urlsplit
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
@@ -199,6 +200,19 @@ def update_flavour(flavour_id: int):
     return redirect(url_for("tvw_admin.flavour_moderation"))
 
 
+def _cleanup_return_url(raw):
+    if not raw or len(raw) > 2000:
+        return None
+    try:
+        url = urlsplit(raw)
+    except ValueError:
+        return None
+    if url.scheme or url.netloc or url.path != url_for(".flavour_identity_cleanup"):
+        return None
+    filters = {key: value for key, value in parse_qsl(url.query) if key in {"search", "manufacturer", "view", "page"}}
+    return url_for(".flavour_identity_cleanup", **filters)
+
+
 @tvw_admin_bp.route("/flavours/cleanup")
 @login_required
 def flavour_identity_cleanup():
@@ -208,7 +222,7 @@ def flavour_identity_cleanup():
     manufacturer = canonical_library_brand(request.args.get("manufacturer") or "")
     view = (request.args.get("view") or "").strip().lower()
     page_raw = (request.args.get("page") or "1").strip()
-    page = int(page_raw) if page_raw.isdigit() else 1
+    page = max(1, int(page_raw)) if page_raw.isdigit() else 1
     rows, total = tvw_admin_repo.list_flavour_identity_cleanup_rows(
         search=search,
         manufacturer=manufacturer,
@@ -217,9 +231,12 @@ def flavour_identity_cleanup():
         page_size=50,
     )
     manufacturers = tvw_admin_repo.list_flavour_manufacturers()
-    total_pages = (total + 49) // 50 if total else 1
+    total_pages = max(1, (total + 49) // 50)
+    if page > total_pages:
+        return redirect(url_for(".flavour_identity_cleanup", search=search, manufacturer=manufacturer, view=view, page=total_pages))
     return render_template(
         "tvw_admin_flavours_cleanup.html",
+        return_to=url_for(".flavour_identity_cleanup", search=search, manufacturer=manufacturer, view=view, page=page),
         rows=rows,
         total=total,
         page=page,
@@ -238,18 +255,21 @@ def flavour_merge_pick():
     _require_tvw_admin()
     src_raw = (request.args.get("source") or "").strip()
     tgt_raw = (request.args.get("target") or "").strip()
+    return_to = _cleanup_return_url(request.args.get("return_to"))
     if src_raw.isdigit() and tgt_raw.isdigit():
         return redirect(
             url_for(
                 "tvw_admin.flavour_merge_compare",
                 source_id=int(src_raw),
                 target_id=int(tgt_raw),
+                return_to=return_to,
             )
         )
     source = tvw_admin_repo.fetch_flavour_identity_bundle(int(src_raw)) if src_raw.isdigit() else None
     search = request.args.get("search", "").strip()[:160] or (source["canonical_name"] if source else "")
     return render_template(
         "tvw_admin_flavour_merge_pick.html",
+        return_to=return_to,
         source=source,
         search=search,
         candidates=tvw_admin_repo.search_flavour_merge_targets(source, search) if source else [],
@@ -261,13 +281,14 @@ def flavour_merge_pick():
 @login_required
 def flavour_merge_compare(source_id: int, target_id: int):
     _require_tvw_admin()
+    return_to = _cleanup_return_url(request.args.get("return_to"))
     role = session.get("role")
     can_merge = can_perform_destructive_tvw_admin_actions(role)
     if request.method == "POST":
         if not can_merge:
             flash("Only Master or Old Goat may run flavour merges.", "danger")
             return redirect(
-                url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
+                url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id, return_to=return_to)
             )
         token = request.form.get("merge_token", "").encode()
         expected = session.get("flavour_merge_token", "").encode()
@@ -275,7 +296,7 @@ def flavour_merge_compare(source_id: int, target_id: int):
             abort(403)
         if request.form.get("action") != "execute_merge" or request.form.get("confirm_merge") != "1":
             flash("Confirm both entries are the same flavour before merging.", "warning")
-            return redirect(url_for(".flavour_merge_compare", source_id=source_id, target_id=target_id))
+            return redirect(url_for(".flavour_merge_compare", source_id=source_id, target_id=target_id, return_to=return_to))
 
         selected = request.form.get("keep_flavour_id", str(target_id))
         if selected not in {str(source_id), str(target_id)}:
@@ -296,9 +317,9 @@ def flavour_merge_compare(source_id: int, target_id: int):
         except ValueError as exc:
             flash(str(exc), "warning")
             return redirect(
-                url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id)
+                url_for("tvw_admin.flavour_merge_compare", source_id=source_id, target_id=target_id, return_to=return_to)
             )
-        return redirect(url_for("tvw_admin.flavour_identity_cleanup"))
+        return redirect(return_to or url_for(".flavour_identity_cleanup"))
 
     src = tvw_admin_repo.fetch_flavour_identity_bundle(source_id)
     tgt = tvw_admin_repo.fetch_flavour_identity_bundle(target_id)
@@ -308,6 +329,7 @@ def flavour_merge_compare(source_id: int, target_id: int):
         session["flavour_merge_token"] = secrets.token_urlsafe(32)
     return render_template(
         "tvw_admin_flavour_merge.html",
+        return_to=return_to,
         merge_token=session["flavour_merge_token"],
         source=src,
         target=tgt,
