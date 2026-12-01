@@ -1054,9 +1054,27 @@ def tvw_recipe_save():
 @login_required
 def sensory_lab_preview():
     """Isolated member preview: no production sensory writes or user data in HTML."""
+    selected_subject = None
+    return_url = url_for("tvw_recipes.tvw_flavours")
+    if "flavour_id" in request.args:
+        flavour_id = request.args.get("flavour_id", type=int)
+        if flavour_id is None or flavour_id <= 0:
+            abort(404)
+        canonical_id = recipes_repo.resolve_tvw_flavour_id(flavour_id)
+        flavour = recipes_repo.fetch_tvw_flavour(canonical_id)
+        if not flavour:
+            abort(404)
+        selected_subject = {
+            "id": f"catalogue-{canonical_id}",
+            "kind": "Concentrate",
+            "name": " · ".join(filter(None, [flavour.get("brand"), flavour["canonical_name"]])),
+        }
+        return_url = url_for("tvw_recipes.tvw_flavour_detail", flavour_id=canonical_id)
     token = session.setdefault("sensory_preview_token", secrets.token_urlsafe(24))
     response = make_response(render_template("tvw_sensory_prototype.html",
-        prototype_storage_key="tvw-sensory-preview-" + token))
+        prototype_storage_key="tvw-sensory-preview-" + token,
+        prototype_selected_subject=selected_subject,
+        prototype_return_url=return_url))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
