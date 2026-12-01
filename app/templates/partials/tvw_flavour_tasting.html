@@ -4,14 +4,14 @@
   <label class="form-check-label" for="{{ prefix }}-{{ key }}">{{ label }}</label>
 </div>
 {% endmacro %}
-{% macro descriptor_branch(prefix, key, label, values) %}
+{% macro descriptor_branch(prefix, key, label, values, children) %}
 <div class="mb-1" data-sensory-branch data-sensory-label="{{ label }}">
   {{ descriptor_checkbox(prefix, key, label, values) }}
-  {% if sensory.DESCRIPTOR_CHILDREN.get(key) %}
+  {% if children.get(key) %}
   <details class="ms-3 mb-2" data-sensory-subbranch>
     <summary class="small">More specific notes</summary>
-    {% for child_key, child_label in sensory.DESCRIPTOR_CHILDREN[key] %}
-      {{ descriptor_branch(prefix, child_key, child_label, values) }}
+    {% for child_key, child_label in children[key] %}
+      {{ descriptor_branch(prefix, child_key, child_label, values, children) }}
     {% endfor %}
   </details>
   {% endif %}
@@ -26,6 +26,7 @@
 </div>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>
   <summary class="fw-semibold">TVW Sensory Lab — Flavour Wheel <span class="badge text-bg-warning">BETA</span> (optional)</summary>
+  {% set children = sensory.descriptor_children() %}
   <div class="mt-2" data-sensory-wheel>
     <p class="text-secondary small">Explore the families and select the characteristics you observed. You can choose notes from multiple families. This beta vocabulary will evolve with community feedback. Your observations remain private unless you explicitly share a snapshot.</p>
     <div class="row g-3">
@@ -52,8 +53,8 @@
           <summary class="fw-semibold">{{ sector.label }}</summary>
           <div class="mt-2">
             {{ descriptor_checkbox(prefix, sector.key, 'General ' ~ sector.label, values) }}
-            {% for key, label in sensory.DESCRIPTOR_CHILDREN.get(sector.key, []) %}
-              {{ descriptor_branch(prefix, key, label, values) }}
+            {% for key, label in children.get(sector.key, []) %}
+              {{ descriptor_branch(prefix, key, label, values, children) }}
             {% endfor %}
           </div>
         </details>
@@ -74,6 +75,7 @@
         <p class="small text-secondary" data-sensory-empty hidden>No matching descriptors. You can record an unlisted characteristic in your flavour impressions.</p>
       </div>
     </div>
+    <p class="small mt-2 mb-0"><a href="{{ url_for('tvw_recipes.sensory_suggestions') }}" target="_blank" rel="noopener">Suggest a missing descriptor or view your suggestions (opens a new tab)</a>. Keep unlisted characteristics in your private impressions while awaiting review.</p>
   </div>
 </details>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>
