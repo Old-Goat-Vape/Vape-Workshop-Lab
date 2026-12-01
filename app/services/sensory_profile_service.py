@@ -6,6 +6,7 @@ from config.catalogue_identity import visible_flavour_sql
 from db import get_db
 from flask import has_app_context
 from services import sensory_vocabulary as vocab
+from services.sensory_modifiers import MODIFIER_GROUPS, MODIFIER_LABELS, DESCRIPTOR_INTENSITY
 
 # IDs are persisted. Labels and presentation can evolve independently.
 LEGACY_DESCRIPTOR_GROUPS = (
@@ -108,8 +109,56 @@ def vocabulary_snapshot():
 def descriptor_children():
     return vocabulary_snapshot()[2]
 
+def _read_descriptor_details(form):
+    raw = form.get("descriptor_details_json", "")
+    if not raw:
+        return {}
+    if not isinstance(raw, str) or len(raw) > 100000:
+        raise ValueError("Descriptor details are too large.")
+    try:
+        result = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("Invalid descriptor details.") from None
+    if not isinstance(result, dict):
+        raise ValueError("Invalid descriptor details.")
+    return result
+
+
+def _validate_details(raw, selected, labels):
+    result = {}
+    for key, detail in raw.items():
+        if key not in labels:
+            raise ValueError("Choose a valid descriptor for its details.")
+        if key not in selected:
+            continue  # Removing a descriptor removes its attached details.
+        if not isinstance(detail, dict):
+            raise ValueError("Invalid descriptor details.")
+        intensity = detail.get("intensity")
+        mods = detail.get("modifier_ids", [])
+        if intensity is not None and (type(intensity) is not int or str(intensity) not in DESCRIPTOR_INTENSITY):
+            raise ValueError("Choose a valid descriptor intensity.")
+        if not isinstance(mods, list) or any(not isinstance(m, str) or m not in MODIFIER_LABELS for m in mods):
+            raise ValueError("Choose modifiers from the shared library.")
+        item = {}
+        if intensity is not None:
+            item["intensity"] = intensity
+        if mods:
+            item["modifier_ids"] = [m for m in MODIFIER_LABELS if m in mods]
+        if item:
+            result[key] = item
+    return result
+
+
 def form_values(form):
-    return {**form.to_dict(), "descriptor_ids": form.getlist("descriptor_ids")}
+    result = {**form.to_dict(), "descriptor_ids": form.getlist("descriptor_ids")}
+    # Keep valid detail fields on an unrelated form error, without echoing malformed JSON.
+    try:
+        labels, _, _ = vocabulary_snapshot()
+        raw = _read_descriptor_details(form)
+        result["descriptor_details"] = _validate_details(raw, set(result["descriptor_ids"]), labels)
+    except ValueError:
+        result["descriptor_details"] = {}
+    return result
 
 
 def parse(form):
@@ -120,6 +169,7 @@ def parse(form):
     if any(key not in labels for key in descriptors):
         raise ValueError("Choose flavour descriptors from the wheel.")
     selected = set(descriptors)
+    details = _validate_details(_read_descriptor_details(form), selected, labels)
     # Selecting a specific note is enough to record its family.
     specific_families = set()
     roots = {key for key, _, _ in vocab.FAMILIES}
@@ -133,8 +183,10 @@ def parse(form):
             parent = parents.get(parent)
     data = {
         "version": vocab.VOCABULARY_VERSION,
-        "descriptor_ids": [key for key in labels if key in selected and key not in specific_families],
+        "descriptor_ids": [key for key in labels if key in selected and (key not in specific_families or key in details)],
     }
+    if details:
+        data["descriptor_details"] = details
     for key, label in DIMENSIONS:
         raw = form.get(key, "").strip()
         if raw:
@@ -160,6 +212,22 @@ def parse(form):
 def descriptor_labels(data):
     labels, _, _ = vocabulary_snapshot()
     return [labels[key] for key in data.get("descriptor_ids", ()) if key in labels]
+
+
+def private_descriptor_details(data):
+    """Private display only; community snapshots retain their existing plain descriptor labels."""
+    labels, _, _ = vocabulary_snapshot()
+    result = []
+    for key in data.get("descriptor_ids", []):
+        detail = data.get("descriptor_details", {}).get(key, {})
+        if key in labels and detail:
+            parts = [MODIFIER_LABELS[m] for m in detail.get("modifier_ids", []) if m in MODIFIER_LABELS]
+            intensity = DESCRIPTOR_INTENSITY.get(str(detail.get("intensity")))
+            if intensity:
+                parts.append("Intensity: " + intensity)
+            if parts:
+                result.append(labels[key] + " — " + ", ".join(parts))
+    return result
 
 
 def personal_contributions(user_id, reference_ids):
