@@ -22,6 +22,7 @@ FLAVOUR_COLUMNS = (
     "test_percent", "test_pg_percent", "test_device", "test_power_watts",
     "steep_days", "perceived_strength", "rating", "notes", "quantity",
     "quantity_unit", "quantity_status", "reviewer", "source_url", "source_testing_header",
+    "tasted_on", "sensory_json",
 )
 
 
@@ -124,7 +125,8 @@ def flavour_rows(*, user_id, role, username):
                t.created_at AS test_created_at, t.label AS test_label, t.kind AS test_kind,
                t.percentage AS test_percent, t.pg_percent AS test_pg_percent,
                t.device AS test_device, t.power_watts AS test_power_watts,
-               o.age_days AS steep_days, o.strength AS perceived_strength, o.impressions AS notes
+               o.age_days AS steep_days, o.strength AS perceived_strength, o.impressions AS notes,
+               o.tasted_on, o.sensory_json
         FROM flavour_tasting_tests t
         JOIN flavours f ON f.id = t.flavour_id
         LEFT JOIN flavour_tasting_observations o ON o.test_id = t.id
