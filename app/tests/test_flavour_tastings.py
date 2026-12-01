@@ -142,3 +142,25 @@ class FlavourTastingTests(unittest.TestCase):
         for value in fields["descriptor_ids"]:
             self.assertTrue(any(field.has_attr("checked") for field in
                                 soup.find_all("input", attrs={"name": "descriptor_ids", "value": value})))
+
+    def test_descriptor_modifier_details_round_trip_privately(self):
+        import json
+        from bs4 import BeautifulSoup
+        from urllib.parse import urlencode
+        key = "fruit.berry.strawberry.wild"
+        details = {key: {"intensity": 5, "modifier_ids": ["jammy"]}}
+        fields = {**FORM, "descriptor_ids": [key], "descriptor_details_json": json.dumps(details)}
+        self.assertEqual(self.client.post("/flavours/1/tests", data=fields).status_code, 302)
+        with base.flask_app.app_context():
+            test = tasting.tests_for(1, 1)[0]
+            self.assertEqual(test["observations"][0]["descriptor_details"], details)
+            self.assertNotIn("Jammy", test["share_preview"])
+            self.assertNotIn("Overpowering", test["share_preview"])
+        page = self.client.get("/flavours/1")
+        self.assertEqual(page.status_code, 200)
+        soup = BeautifulSoup(page.data, "html.parser")
+        self.assertIn("Private descriptor details", soup.get_text())
+        self.assertTrue(any(json.loads(field["value"]) == details for field in
+                            soup.select('input[name="descriptor_details_json"]')))
+        self.login_other()
+        self.assertNotIn(b"Private descriptor details", self.client.get("/flavours/1").data)
