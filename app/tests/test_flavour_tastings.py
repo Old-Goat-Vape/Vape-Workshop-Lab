@@ -124,3 +124,21 @@ class FlavourTastingTests(unittest.TestCase):
             one=tasting.create(1,1,FORM);two=tasting.create(2,1,FORM)
             observation=tasting.tests_for(2,1)[0]['observations'][0]['id']
             with self.assertRaises(LookupError):tasting.observe(1,1,one,dict(observation_id=observation,age_days='3',strength='balanced'))
+
+    def test_beta_wheel_renders_and_round_trips_nested_and_legacy_ids(self):
+        from bs4 import BeautifulSoup
+        fields = {**FORM, "descriptor_ids": ["vegetal.dried.hay", "fruit.citrus.lemon", "cocoa_roast"],
+                  "tartness": "0"}
+        self.assertEqual(self.client.post("/flavours/1/tests", data=fields).status_code, 302)
+        page = self.client.get("/flavours/1")
+        self.assertEqual(page.status_code, 200)
+        soup = BeautifulSoup(page.data, "html.parser")
+        self.assertIn("TVW Sensory Lab", soup.get_text())
+        self.assertEqual(len(soup.select('[data-sensory-wheel]')[0].select('[data-sensory-sector]')), 15)
+        with base.flask_app.app_context():
+            observation = tasting.tests_for(1, 1)[0]["observations"][0]
+            self.assertEqual(set(observation["descriptor_ids"]), set(fields["descriptor_ids"]))
+            self.assertEqual(observation["tartness"], 0)
+        for value in fields["descriptor_ids"]:
+            self.assertTrue(any(field.has_attr("checked") for field in
+                                soup.find_all("input", attrs={"name": "descriptor_ids", "value": value})))

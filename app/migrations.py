@@ -56,6 +56,9 @@ def run_startup_migrations() -> dict:
     from services.flavour_request_service import SCHEMA as flavour_request_schema
     db.executescript(flavour_request_schema)
 
+    from services.sensory_suggestion_service import SCHEMA as sensory_suggestion_schema
+    db.executescript(sensory_suggestion_schema)
+
     # Ensure base reference rows exist for logging (FK on mix_history_items.ingredient_id).
     try:
         db.execute(
