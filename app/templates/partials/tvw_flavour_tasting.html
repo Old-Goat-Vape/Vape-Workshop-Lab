@@ -75,7 +75,7 @@
         <p class="small text-secondary" data-sensory-empty hidden>No matching descriptors. You can record an unlisted characteristic in your flavour impressions.</p>
       </div>
     </div>
-    <p class="small mt-2 mb-0"><a href="{{ url_for('tvw_recipes.sensory_suggestions') }}" target="_blank" rel="noopener">Suggest a missing descriptor or view your suggestions (opens a new tab)</a>. Keep unlisted characteristics in your private impressions while awaiting review.</p>
+    <p class="small mt-2 mb-0"><a href="{{ url_for('tvw_recipes.sensory_suggestions') }}" target="_blank" rel="noopener">Suggest a missing descriptor or view your suggestions (opens a new tab)</a>. <a href="{{ url_for('tvw_recipes.sensory_lab_preview') }}" target="_blank" rel="noopener">Try the new living notebook prototype (opens a new tab)</a>. Keep unlisted characteristics in your private impressions while awaiting review.</p>
   </div>
 </details>
 <details class="mt-3" {% if tasting_error and values.get('sensory_form') %}open{% endif %}>

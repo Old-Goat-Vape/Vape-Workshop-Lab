@@ -1050,6 +1050,17 @@ def tvw_recipe_save():
         )
 
 
+@tvw_recipes_bp.get("/sensory-lab/preview")
+@login_required
+def sensory_lab_preview():
+    """Isolated member preview: no production sensory writes or user data in HTML."""
+    token = session.setdefault("sensory_preview_token", secrets.token_urlsafe(24))
+    response = make_response(render_template("tvw_sensory_prototype.html",
+        prototype_storage_key="tvw-sensory-preview-" + token))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @tvw_recipes_bp.route("/flavours/sensory-suggestions", methods=["GET", "POST"])
 @login_required
 def sensory_suggestions():
