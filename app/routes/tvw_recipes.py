@@ -10,7 +10,7 @@ import sqlite3
 import secrets
 import uuid
 
-from flask import Blueprint, abort, current_app, flash, make_response, redirect, render_template, request, session, url_for, send_file
+from flask import Blueprint, abort, current_app, flash, jsonify, make_response, redirect, render_template, request, session, url_for, send_file
 
 from db import SQLITE_BUSY_USER_MESSAGE, is_sqlite_busy_error, sqlite_retry
 from models import recipes_repo, users_repo
@@ -715,7 +715,19 @@ def tvw_recipe_sharing(recipe_id):
         return redirect(url_for('.tvw_recipe_sharing',recipe_id=recipe_id))
     query=request.args.get('q','').strip()[:80]
     return render_template('tvw_recipe_sharing.html',recipe=recipe,recipients=sharing.recipients(recipe_id,actor),
-        matches=sharing.search_users(query,actor),query=query,sharing_token=session['recipe_sharing_token'])
+        matches=sharing.search_users(query, actor, recipient_id=request.args.get("recipient", type=int)),
+        query=query,sharing_token=session['recipe_sharing_token'])
+
+
+@tvw_recipes_bp.get("/recipes/<int:recipe_id>/sharing/suggestions")
+@login_required
+def tvw_recipe_sharing_suggestions(recipe_id):
+    actor_id = int(session["user_id"])
+    if not recipe_sharing_service.owner_recipe(recipe_id, actor_id):
+        abort(404)
+    response = jsonify(matches=recipe_sharing_service.search_users(request.args.get("q"), actor_id))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @tvw_recipes_bp.route("/recipes/<int:recipe_id>/manage", methods=["GET", "POST"])

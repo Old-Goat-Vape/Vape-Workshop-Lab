@@ -26,11 +26,15 @@
   </section>
   <section class="card card-body">
     <h2 class="h4">Add a mixer</h2>
-    <form method="get" class="d-flex flex-wrap gap-2 my-3">
+    <form method="get" class="d-flex flex-wrap gap-2 mt-3 mb-2" id="shareSearchForm"
+          data-suggestions-url="{{ url_for('tvw_recipes.tvw_recipe_sharing_suggestions', recipe_id=recipe.id) }}">
       <label class="visually-hidden" for="shareSearch">Search usernames</label>
-      <input id="shareSearch" name="q" value="{{ query }}" minlength="2" maxlength="80" placeholder="Search a username, e.g. PaulyWallnuts" class="form-control" style="flex:1;min-width:220px;min-height:44px" required>
+      <input id="shareSearch" name="q" value="{{ query }}" autocomplete="off" aria-describedby="shareSearchStatus" minlength="2" maxlength="80" placeholder="Type part of a username" class="form-control" style="flex:1;min-width:220px;min-height:44px" required>
+      <input type="hidden" name="recipient" disabled>
       <button class="btn btn-warning">Find user</button>
     </form>
+    <div id="shareSearchStatus" class="small text-secondary" role="status"></div>
+    <ul id="shareSuggestions" class="list-group list-unstyled mb-3" aria-label="Suggested mixers" hidden></ul>
     {% for user in matches %}
     <form method="post" class="border-top border-secondary py-3">
       <strong>{{ user.username }}</strong>
@@ -44,4 +48,7 @@
     <p class="text-secondary mb-0 mt-3">Editors can save new recipe versions. They cannot change visibility, manage sharing or delete your original. No message or email is sent.</p>
   </section>
 </div>
+{% endblock %}
+{% block scripts %}
+<script defer src="{{ url_for('static', filename='tvw-share-mixer-search.js') }}"></script>
 {% endblock %}
