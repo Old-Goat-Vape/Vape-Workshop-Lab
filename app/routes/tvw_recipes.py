@@ -1050,6 +1050,33 @@ def tvw_recipe_save():
         )
 
 
+@tvw_recipes_bp.route("/flavours/sensory-suggestions", methods=["GET", "POST"])
+@login_required
+def sensory_suggestions():
+    from services import sensory_suggestion_service as suggestions
+    uid = int(session["user_id"])
+    values = {"parent_id": "", "label": "", "reason": ""}
+    error = None
+    if request.method == "POST":
+        expected = session.get("sensory_request_token", "")
+        if not expected or not secrets.compare_digest(request.form.get("request_token", "").encode(), expected.encode()) or users_repo.user_is_muted(uid):
+            abort(403)
+        values = {key: request.form.get(key, "") for key in values}
+        try:
+            submitted = sqlite_retry(lambda: suggestions.submit(uid, **values))
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            flash("Descriptor suggestion sent." if submitted else "You already suggested this descriptor.", "success" if submitted else "info")
+            return redirect(url_for(".sensory_suggestions"), code=303)
+    if "sensory_request_token" not in session:
+        session["sensory_request_token"] = secrets.token_urlsafe(32)
+    choices = suggestions.choices()
+    return render_template("tvw_sensory_suggestions.html", values=values, error=error,
+                           request_token=session["sensory_request_token"], choices=choices,
+                           labels=dict(choices), rows=suggestions.member_requests(uid)), 400 if error else 200
+
+
 @tvw_recipes_bp.route("/flavours/request", methods=["GET", "POST"])
 @login_required
 def tvw_flavour_request():
