@@ -4,9 +4,10 @@ from datetime import date
 
 from config.catalogue_identity import visible_flavour_sql
 from db import get_db
+from services import sensory_vocabulary as vocab
 
 # IDs are persisted. Labels and presentation can evolve independently.
-DESCRIPTOR_GROUPS = (
+LEGACY_DESCRIPTOR_GROUPS = (
     ("fruit", "Fruit", (
         ("fruit.citrus", "Citrus"),
         ("fruit.berry", "Berry"),
@@ -68,11 +69,18 @@ DESCRIPTOR_GROUPS = (
         ("savoury_earthy.mineral", "Mineral"),
     )),
 )
-DESCRIPTOR_LABELS = {
+LEGACY_LABELS = {
     key: title
-    for family_id, label, notes in DESCRIPTOR_GROUPS
+    for family_id, label, notes in LEGACY_DESCRIPTOR_GROUPS
     for key, title in ((family_id, label), *notes)
 }
+DESCRIPTOR_LABELS = {**vocab.LABELS, **LEGACY_LABELS}
+LEGACY_ONLY = {key: label for key, label in LEGACY_LABELS.items() if key not in vocab.LABELS}
+WHEEL_SECTORS = vocab.WHEEL_SECTORS
+DESCRIPTOR_CHILDREN = vocab.CHILDREN
+# Retain a flat projection for any callers of the original service interface.
+DESCRIPTOR_GROUPS = tuple((key, label, tuple(vocab.CHILDREN.get(key, ())))
+                          for key, label, _ in vocab.FAMILIES)
 DIMENSIONS = (
     ("sweetness", "Sweetness"), ("tartness", "Tartness"), ("bitterness", "Bitterness"),
     ("saltiness", "Saltiness"), ("savouriness", "Savouriness"),
@@ -96,9 +104,18 @@ def parse(form):
         raise ValueError("Choose flavour descriptors from the wheel.")
     selected = set(descriptors)
     # Selecting a specific note is enough to record its family.
-    specific_families = {key.split(".")[0] for key in selected if "." in key}
+    specific_families = set()
+    roots = {key for key, _, _ in vocab.FAMILIES}
+    # Only suppress a general family when a more specific selection is present.
+    # Do not infer relationships from dotted IDs: old IDs can move between families.
+    for key in selected:
+        parent = vocab.PARENTS.get(key)
+        while parent is not None:
+            if parent in roots:
+                specific_families.add(parent)
+            parent = vocab.PARENTS.get(parent)
     data = {
-        "version": 1,
+        "version": vocab.VOCABULARY_VERSION,
         "descriptor_ids": [key for key in DESCRIPTOR_LABELS if key in selected and key not in specific_families],
     }
     for key, label in DIMENSIONS:
