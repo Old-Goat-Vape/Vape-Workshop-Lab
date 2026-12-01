@@ -72,6 +72,40 @@ def flavour_moderation():
     )
 
 
+@tvw_admin_bp.route("/sensory-suggestions", methods=["GET", "POST"])
+@login_required
+def sensory_suggestions():
+    from services import sensory_suggestion_service as suggestions
+    role = _require_tvw_admin()
+    if request.method == "POST":
+        expected = session.get("sensory_review_token", "")
+        if not expected or not secrets.compare_digest(request.form.get("review_token", "").encode(), expected.encode()):
+            abort(403)
+        request_id = request.form.get("suggestion_id", type=int)
+        if not request_id:
+            abort(400)
+        try:
+            sqlite_retry(lambda: suggestions.review(
+                request_id, int(session["user_id"]), str(role), request.form.get("action"),
+                request.form.get("parent_id", ""), request.form.get("label", ""),
+                request.form.get("target_id", ""),
+            ))
+        except ValueError as exc:
+            flash(str(exc), "warning")
+        else:
+            flash("Descriptor suggestion reviewed.", "success")
+        return redirect(url_for(".sensory_suggestions"), code=303)
+    if "sensory_review_token" not in session:
+        session["sensory_review_token"] = secrets.token_urlsafe(32)
+    total_pages = max(1, (suggestions.pending_count()+29)//30)
+    page = min(total_pages,max(1,request.args.get("page",1,type=int)))
+    choices = suggestions.choices()
+    return render_template("tvw_admin_sensory_suggestions.html",
+                           rows=suggestions.pending_requests(page), choices=choices,
+                           labels=dict(choices), page=page, total_pages=total_pages,
+                           review_token=session["sensory_review_token"])
+
+
 @tvw_admin_bp.get("/flavours/requests")
 @login_required
 def flavour_requests():
