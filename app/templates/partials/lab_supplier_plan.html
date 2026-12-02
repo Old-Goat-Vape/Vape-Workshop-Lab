@@ -32,7 +32,7 @@
   {% endif %}
 {% endmacro %}
 
-<section class="card mb-4">
+<section class="card mb-4" id="compare-suppliers" style="scroll-margin-top: 6rem;">
   <div class="card-body">
     <div class="d-flex flex-wrap justify-content-between gap-2">
       <h3 class="h5">Compare supplier prices</h3>
@@ -45,7 +45,7 @@
       {% if plan.provisional %}
         <p class="text-warning">Delivery is unconfirmed for part of this basket. The cheapest delivered basket may change.</p>
       {% elif plan.missing and not plan.lines %}
-        <p class="text-secondary">No reviewed, enabled supplier prices cover these quantities.</p>
+        <p class="text-secondary">No reviewed prices enabled for shopping cover these quantities. Import a supplier document, confirm the matches and enable it for shopping.</p>
       {% endif %}
       {{ basket(plan, 'best', supplier_job_id) }}
       {% if supplier_plan.single and plan.supplier_count != 1 %}

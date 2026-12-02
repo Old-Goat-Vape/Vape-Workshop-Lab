@@ -38,6 +38,12 @@
   {% endif %}
 </div>
 
+{% if can_compare_suppliers %}
+<div class="d-flex flex-wrap gap-2 mb-3">
+  <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', _anchor='compare-suppliers') }}">Compare supplier prices</a>
+</div>
+{% endif %}
+
 <ul class="nav gap-3 mb-4 border-bottom border-secondary pb-2 flex-wrap">
   {% for t, label in [('overview','Overview'),('recipes','Recipes'),('production','Production'),('ingredients','Ingredients'),('costs','Costs'),('pay','Production Pay')] %}
   <li class="nav-item">
@@ -246,7 +252,7 @@
 {% endif %}
 
 {% if tab == 'ingredients' %}
-{% if show_supplier_prices %}
+{% if can_compare_suppliers %}
 {% include "partials/lab_supplier_plan.html" %}
 {% endif %}
 <div class="table-responsive pj-board p-2 mb-4">
@@ -357,6 +363,27 @@
 {% endif %}
 
 {% if tab == 'costs' and financials %}
+{% if can_compare_suppliers %}
+<section class="pj-board p-3 p-md-4 mb-4" style="max-width:720px;">
+  <h2 class="h5">Supplier estimate for ingredients still to buy</h2>
+  {% if supplier_error %}
+    <p class="text-warning">{{ supplier_error }}</p>
+  {% elif supplier_plan.best.lines %}
+    {% set basket = supplier_plan.best %}
+    <p class="mb-2"><strong>R{{ '%.2f'|format(basket.total / 100) }}</strong>
+      · {{ 'Known costs only · delivery unconfirmed' if basket.provisional else 'Includes confirmed delivery' }}</p>
+    {% if basket.missing %}
+      <p class="text-warning">{{ basket.missing|length }} ingredient(s) still need a supplier offer. This is a partial estimate.</p>
+    {% endif %}
+    <p class="text-secondary">Confirmed purchases appear as actual spend in the financial summary below.</p>
+  {% elif supplier_plan.best.missing %}
+    <p>Import or review supplier offers and enable them for shopping to price this job's remaining ingredients.</p>
+    <a class="link-warning" href="{{ url_for('supplier_prices.index') }}">Import or review prices</a>
+  {% else %}
+    <p class="mb-0">No ingredients are currently marked as still to buy.</p>
+  {% endif %}
+</section>
+{% endif %}
 <section class="pj-board p-3 p-md-4 mb-4" style="max-width:720px;">
   <h2 class="h5 text-warning mb-3">{{ job.name }} Financial Summary</h2>
   <div class="d-flex justify-content-between py-1"><span>Revenue</span><strong style="color:#5ec8d8;">R{{ '%.2f'|format(financials.revenue) }}</strong></div>
