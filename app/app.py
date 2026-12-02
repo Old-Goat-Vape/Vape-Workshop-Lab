@@ -334,6 +334,8 @@ if bool(app.config.get("TVW_ENABLE_LAB_MODULES")):
     from routes.production_jobs import production_jobs_bp
 
     app.register_blueprint(production_jobs_bp)
+    from routes.lab_supplier_prices import supplier_prices_bp
+    app.register_blueprint(supplier_prices_bp)
     if master_admin_bp is not None:
         app.register_blueprint(master_admin_bp)
 _startup_phase("routes registered")

@@ -10,12 +10,13 @@ from flask import current_app, Blueprint, Response, jsonify, redirect, render_te
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
-from utils.auth import login_required, role_required
+from utils.auth import can_access_private_costs, login_required, role_required
 from utils.auth import ROLE_HIERARCHY
 from services import master_admin_console_service as svc
 from services import sales_consignment_service as sales_svc
 from services import flavor_classification_service as fcls
 from services import flavor_recipe_analytics_service as fra
+from services import supplier_prices
 
 
 master_admin_bp = Blueprint("master_admin", __name__)
@@ -84,6 +85,28 @@ def console():
         first_keys = list(items[0].keys()) if items else []
         print(f"[master-admin] shopping service_return_type={type(items).__name__} first_item_keys={first_keys}")
         ctx["shopping_items"] = items
+        if can_access_private_costs(session.get("username"), session.get("role")):
+            ctx["show_supplier_prices"] = True
+            needs = {}
+            for item in items:
+                if item["target_quantity_ml"] <= item["quantity_ml"]:
+                    continue
+                need = supplier_prices.shopping_need(
+                    key=supplier_prices.base_role(item["name"], item["category"]) or item["reference_id"],
+                    label=f'{item["brand"]} {item["name"]}'.strip(),
+                    quantity=item["target_quantity_ml"] - item["quantity_ml"],
+                    row_id=item["library_item_id"],
+                    unit="each" if item["category"] == "Hardware" else "ml",
+                )
+                key = (need["key"], need["unit"])
+                if key in needs:
+                    needs[key]["quantity"] += need["quantity"]
+                else:
+                    needs[key] = need
+            try:
+                ctx["supplier_plan"] = supplier_prices.shopping_plan(list(needs.values()), supplier_prices.offers_by_item(shopping=True))
+            except ValueError as exc:
+                ctx["supplier_error"] = str(exc)
         ctx["shopping_runs"] = svc.list_shopping_list_runs(limit=25)
         print(f"[master-admin] template_var=shopping_items count={len(items)}")
     elif tab == "flavor_intel":

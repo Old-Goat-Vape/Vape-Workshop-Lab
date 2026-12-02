@@ -50,6 +50,16 @@
               <option value="">Current / latest</option>
             </select>
           </div>
+          {% if supplier_mode_available %}
+          <div>
+            <label class="form-label" for="pricingBasis">Price basis</label>
+            <select class="form-select" id="pricingBasis">
+              <option value="catalogue">Catalogue baseline</option>
+              <option value="supplier">Supplier cost &amp; profit</option>
+            </select>
+            <div class="form-text">Use the catalogue baseline to price a client quote. Switch to supplier costs to see expected profit at the same selling price. Delivery is compared on the Shopping List.</div>
+          </div>
+          {% endif %}
           <div class="row g-2">
             <div class="col-6">
               <label class="form-label small text-secondary" for="batchVolumeMl">Batch volume (ml)</label>
@@ -70,7 +80,7 @@
             <div class="form-check mt-2">
               <input class="form-check-input" type="checkbox" id="useCanonicalBase" checked>
               <label class="form-check-label small text-secondary" for="useCanonicalBase">
-                Use BLCK canonical VG/PG (live scrape prices)
+                {% if supplier_mode_available %}Price VG/PG using the selected basis{% else %}Use scraped BLCK VG/PG prices{% endif %}
               </label>
             </div>
             <div class="row g-2 mt-1">
@@ -87,11 +97,33 @@
           <div class="row g-2">
             <div class="col-4">
               <label class="form-label small text-secondary" for="bottleCost">Bottle (R)</label>
-              <input type="number" step="0.01" min="0" id="bottleCost" class="form-control bg-black border-secondary" value="5">
+              <input type="number" step="0.0001" min="0" id="bottleCost" class="form-control bg-black border-secondary" value="5">
+              {% if supplier_packaging.get("bottleCost") %}
+              <div data-supplier-packaging hidden>
+                <label class="form-label small mt-2" for="bottleCost-supplier">Supplier bottle price</label>
+                <select class="form-select form-select-sm" id="bottleCost-supplier" data-fill-cost="bottleCost">
+                  <option value="">Enter manually</option>
+                  {% for offer in supplier_packaging["bottleCost"] %}
+                  <option value="{{ offer.price }}">{{ offer.description }} · {{ offer.channel }} · R{{ offer.price }} each · {{ offer.dated }}{% if offer.historical %} (historical){% endif %}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endif %}
             </div>
             <div class="col-4">
               <label class="form-label small text-secondary" for="labelCost">Label (R)</label>
-              <input type="number" step="0.01" min="0" id="labelCost" class="form-control bg-black border-secondary" value="4">
+              <input type="number" step="0.0001" min="0" id="labelCost" class="form-control bg-black border-secondary" value="4">
+              {% if supplier_packaging.get("labelCost") %}
+              <div data-supplier-packaging hidden>
+                <label class="form-label small mt-2" for="labelCost-supplier">Supplier label price</label>
+                <select class="form-select form-select-sm" id="labelCost-supplier" data-fill-cost="labelCost">
+                  <option value="">Enter manually</option>
+                  {% for offer in supplier_packaging["labelCost"] %}
+                  <option value="{{ offer.price }}">{{ offer.description }} · {{ offer.channel }} · R{{ offer.price }} each · {{ offer.dated }}{% if offer.historical %} (historical){% endif %}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endif %}
             </div>
             <div class="col-4">
               <label class="form-label small text-secondary" for="packagingCost">Packaging (R)</label>
@@ -166,12 +198,13 @@
       </div>
     </div>
 
+    <p id="costBasis" class="small text-secondary mb-2"></p>
     <div id="warningsBox" class="alert alert-warning d-none py-2 small" role="alert"></div>
 
     <div class="card border-0 mb-3" style="background:#151515; border:1px solid #333 !important;">
       <div class="card-body">
-        <h2 class="h6 text-warning mb-3">BLCK purchase prices (canonical)</h2>
-        <div id="canonicalBaseBox" class="small text-secondary">Run a calculation to load live VG / PG / nicotine variants.</div>
+        <h2 class="h6 text-warning mb-3">Base and nicotine prices</h2>
+        <div id="canonicalBaseBox" class="small text-secondary">Run a calculation to show VG, PG and nicotine price sources.</div>
       </div>
     </div>
 
@@ -258,6 +291,7 @@
   const recipeIdField = document.getElementById("recipeIdField");
   const versionIdField = document.getElementById("versionIdField");
   const calcStatus = document.getElementById("calcStatus");
+  const pricingBasis = document.getElementById("pricingBasis");
   const warningsBox = document.getElementById("warningsBox");
   const fields = [
     "batchVolumeMl", "bottleSizeMl", "sellingPrice", "baseCostPerMl",
@@ -355,6 +389,7 @@
   const matchBadge = (ing) => {
     if (ing.manual_price_active) return '<span class="badge text-bg-info">Manual price</span>';
     const st = ing.match_status || "";
+    if (st === "reviewed_supplier") return '<span class="badge text-bg-info">Supplier estimate</span>';
     if (st === "missing") return '<span class="badge text-bg-warning">Missing price</span>';
     if (st === "check_match") return '<span class="badge text-bg-warning">Check match</span>';
     if (st === "manual" || st === "manual_catalogue") return '<span class="badge text-bg-secondary">Manual pick</span>';
@@ -363,6 +398,10 @@
 
   const resolvedLine = (ing) => {
     if (ing.manual_price_active) return '<div class="small text-info">Using manual price override</div>';
+    if (ing.supplier_price) {
+      const price = ing.supplier_price;
+      return `<div class="small text-secondary">${price.supplier} · ${price.pack_size} ml · ${price.kind} ${price.dated}${price.historical ? " · Historical estimate" : ""}</div>`;
+    }
     if (ing.resolved_label) return `<div class="small text-secondary">Resolved: ${ing.resolved_label}</div>`;
     return "";
   };
@@ -439,7 +478,7 @@
     const box = document.getElementById("canonicalBaseBox");
     if (!box) return;
     if (!canonical) {
-      box.innerHTML = '<span class="text-secondary">Canonical BLCK base not applied (manual override mode).</span>';
+      box.innerHTML = '<span class="text-secondary">Using a manual base rate.</span>';
       return;
     }
     const fmt = (entry, fallbackLabel) => {
@@ -449,6 +488,13 @@
       const ppm = Number(entry.price_per_ml || 0).toFixed(4);
       const ml = Number(entry.recipe_ml || 0).toFixed(2);
       const cost = Number(entry.line_cost || 0).toFixed(2);
+      const imported = entry.supplier_price;
+      if (imported) return `<div class="mb-3">
+        <strong>${fallbackLabel}</strong>
+        <div>${imported.supplier} · ${imported.kind} ${imported.dated}${imported.historical ? " · Historical estimate" : ""}</div>
+        <div>R${price} for ${imported.pack_size} ml · R${ppm}/ml</div>
+        <div>Recipe uses ${ml} ml · Cost R${cost}</div>
+      </div>`;
       const warn = bad
         ? `<div class="text-danger">${entry.unavailable_reason || "Configured costing product unavailable"}</div>`
         : "";
@@ -488,6 +534,9 @@
   const renderResult = (result) => {
     const o = result.outputs || {};
     lastOutputs = o;
+    document.getElementById("costBasis").textContent = result.pricing_basis === "supplier"
+      ? "Supplier cost and expected profit"
+      : "Catalogue baseline for client pricing";
     document.getElementById("outCostPerBottle").textContent = money(o.cost_per_bottle);
     document.getElementById("outSellPrice").textContent = money(o.selling_price_per_bottle);
     document.getElementById("outProfitPerBottle").textContent = money(o.profit_per_bottle);
@@ -535,6 +584,7 @@
     }
     const params = new URLSearchParams({ recipe_id: state.recipeId });
     if (state.versionId) params.set("recipe_version_id", state.versionId);
+    if (pricingBasis) params.set("pricing_basis", pricingBasis.value);
     params.set("batch_volume_ml", document.getElementById("batchVolumeMl").value || "0");
     params.set("bottle_size_ml", document.getElementById("bottleSizeMl").value || "0");
     params.set("selling_price_per_bottle", document.getElementById("sellingPrice").value || "0");
@@ -688,6 +738,26 @@
     el.addEventListener("change", queueCalc);
   });
   document.getElementById("useCanonicalBase")?.addEventListener("change", queueCalc);
+  const supplierPackaging = Array.from(document.querySelectorAll("[data-fill-cost]"), (select) => {
+    const input = document.getElementById(select.dataset.fillCost);
+    let manualValue = input.value;
+    input.addEventListener("input", () => {
+      manualValue = input.value;
+      select.selectedIndex = 0;
+    });
+    select.addEventListener("change", () => {
+      input.value = select.value || manualValue;
+      queueCalc();
+    });
+    return (enabled) => {
+      select.closest("[data-supplier-packaging]").hidden = !enabled;
+      input.value = enabled && select.value ? select.value : manualValue;
+    };
+  });
+  pricingBasis?.addEventListener("change", () => {
+    for (const update of supplierPackaging) update(pricingBasis.value === "supplier");
+    queueCalc();
+  });
 
   const recipeSearch = document.getElementById("recipeSearch");
   if (recipeSearch) {

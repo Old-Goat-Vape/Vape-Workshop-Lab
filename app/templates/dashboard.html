@@ -38,6 +38,12 @@
     <p class="text-secondary">Check shared ingredient quantities and costs before planning your next mix or purchase.</p>
     <a class="btn btn-outline-warning mt-auto" href="{{ url_for('library.index', view='inventory') }}">Open shared inventory</a>
     <a class="mt-3" href="{{ url_for('library.index', view='reference') }}">Browse flavour catalogue</a>
+    {% if can_access_private_costs %}
+    <a class="mt-3" href="{{ url_for('supplier_prices.index') }}">Supplier prices</a>
+    {% if session.get('role') in ['Old Goat', 'Master'] %}
+    <a class="mt-3" href="{{ url_for('master_admin.console', tab='shopping') }}">Shopping list</a>
+    {% endif %}
+    {% endif %}
   </div></section></div>
   {% if session.get('role') in ['Old Goat', 'Master', 'Foreman'] %}
   <div class="col-12 col-lg-4"><section class="card h-100"><div class="card-body p-4 d-flex flex-column">

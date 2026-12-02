@@ -226,11 +226,17 @@ def compute_base_liquid_breakdown(
     vg_ratio: float = 70.0,
     pg_ratio: float = 30.0,
     db=None,
+    supplier_bases: dict | None = None,
 ) -> Dict[str, Any]:
     """Split remaining non-flavour volume across VG/PG using canonical BLCK prices."""
     snap = get_canonical_costing_snapshot(db=db)
     vg = snap["roles"].get("vg") or {}
     pg = snap["roles"].get("pg") or {}
+    imported = supplier_bases or {}
+    if "vg" in imported:
+        vg = {**vg, **imported["vg"], "status": "active", "supplier_price": imported["vg"]}
+    if "pg" in imported:
+        pg = {**pg, **imported["pg"], "status": "active", "supplier_price": imported["pg"]}
     warnings: List[str] = []
     for role, entry in (("vg", vg), ("pg", pg)):
         if entry.get("status") != "active":

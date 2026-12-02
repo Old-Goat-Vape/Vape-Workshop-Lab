@@ -883,6 +883,48 @@ def run_startup_migrations() -> dict:
     except Exception:
         pass
 
+    db.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS lab_supplier_documents (
+            id INTEGER PRIMARY KEY,
+            fingerprint TEXT NOT NULL UNIQUE,
+            supplier TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            reference TEXT NOT NULL,
+            dated TEXT NOT NULL,
+            total TEXT NOT NULL,
+            vat_mode TEXT NOT NULL,
+            vat_factor TEXT NOT NULL,
+            source_delivery TEXT,
+            linked_reference TEXT NOT NULL,
+            delivery TEXT,
+            minimum_spend TEXT NOT NULL DEFAULT '0.00',
+            valid_until TEXT,
+            for_shopping INTEGER NOT NULL DEFAULT 0,
+            created_by INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS lab_supplier_invoice_reference
+            ON lab_supplier_documents(supplier, reference) WHERE reference <> '';
+        CREATE TABLE IF NOT EXISTS lab_supplier_offers (
+            id INTEGER PRIMARY KEY,
+            document_id INTEGER NOT NULL REFERENCES lab_supplier_documents(id) ON DELETE CASCADE,
+            description TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            pack_size TEXT,
+            unit TEXT NOT NULL,
+            line_total TEXT NOT NULL,
+            brand TEXT NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL,
+            reference_id INTEGER REFERENCES flavor_reference(id),
+            reviewed INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS lab_supplier_offers_document ON lab_supplier_offers(document_id);
+        """
+    )
+
     # BLCK Shopify variant pricing (source of truth for pack prices / R/ml).
     try:
         db.executescript(
