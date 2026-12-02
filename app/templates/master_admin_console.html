@@ -610,6 +610,9 @@
           <input id="shopFilter" class="form-control bg-black border-secondary" placeholder="Filter by supplier/category/name..." oninput="filterShopping()" />
         </div>
 
+        {% if show_supplier_prices %}
+        {% include "partials/lab_supplier_plan.html" %}
+        {% endif %}
         <div class="table-responsive">
           <table class="table table-dark table-hover align-middle mb-0" id="shoppingTable">
             <thead>

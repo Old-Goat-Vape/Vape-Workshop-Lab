@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Supplier Prices · Lab{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Supplier prices</h1>
+<p>Import a supplier document, then confirm the catalogue matches and prices you want the Lab to use.</p>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6"><section class="card h-100">
+    <form method="post" enctype="multipart/form-data" class="card-body">
+      <h2 class="h5">Upload a BLCK invoice</h2>
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="format" value="pdf">
+      <label class="form-label" for="invoice-pdf">B2B or B2C PDF (up to 5 MB)</label>
+      <input class="form-control mb-3" id="invoice-pdf" name="pdf" type="file" accept=".pdf,application/pdf" required>
+      <button class="btn btn-warning">Review invoice</button>
+    </form>
+  </section></div>
+  <div class="col-md-6"><section class="card h-100">
+    <form method="post" class="card-body">
+      <h2 class="h5">Paste a Flavour Mill quote</h2>
+      <input type="hidden" name="token" value="{{ token }}">
+      <input type="hidden" name="format" value="email">
+      <label class="form-label" for="quote-date">Quote date</label>
+      <input class="form-control mb-3" id="quote-date" name="dated" type="date" value="{{ dated }}" required>
+      <label class="form-label" for="quote-email">Priced lines and Total from the email</label>
+      <textarea class="form-control mb-3" id="quote-email" name="email" rows="6" maxlength="50000" required>{{ email }}</textarea>
+      <button class="btn btn-warning">Review quote</button>
+    </form>
+  </section></div>
+</div>
+
+<h2 class="h5">Imported documents</h2>
+<div class="list-group">
+  {% for doc in documents %}
+  <a class="list-group-item list-group-item-action" href="{{ url_for('supplier_prices.review', document_id=doc.id) }}">
+    <strong>{{ doc.channel }} {{ doc.kind }} {{ doc.reference }}</strong> · {{ doc.dated }} · R{{ doc.total }}
+    <span class="d-block text-secondary">{{ doc.reviewed }} reviewed · {{ 'Shopping enabled' if doc.for_shopping else 'Shopping disabled' }}</span>
+  </a>
+  {% else %}
+  <p class="text-secondary">No supplier documents yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

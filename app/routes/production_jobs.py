@@ -16,9 +16,10 @@ from flask import (
 from models import recipes_repo
 from services import production_job_finance_service as finance
 from services import production_job_service as pjs
-from services import production_pay_service as pay
+from services import production_pay_service as pay, supplier_prices
 from services.recipe_cost_calculator_service import recipe_picker_rows
 from utils.auth import (
+    can_access_private_costs,
     can_manage_production_jobs,
     can_produce_on_production_jobs,
     is_old_goat_role,
@@ -148,11 +149,39 @@ def detail(job_id: int):
     purchases = finance.list_purchase_transactions(job_id) if tab == "ingredients" else []
     financials = finance.job_financial_summary(job_id) if tab in ("costs", "overview", "pay") else None
     pay_sum = pay.job_production_pay_summary(job_id) if tab in ("pay", "overview") else None
-    picker = []
-    if tab == "recipes" and can_manage_production_jobs(_role(), _uid()):
-        picker = recipe_picker_rows(session_user_id=_uid())
+    can_manage = can_manage_production_jobs(_role(), _uid())
+    picker = recipe_picker_rows(session_user_id=_uid()) if tab == "recipes" and can_manage else []
+    show_supplier_prices = tab == "ingredients" and can_manage and can_access_private_costs(
+        session.get("username"), _role()
+    )
+    supplier_plan = None
+    supplier_error = None
+    purchase_prefill = None
+    if show_supplier_prices:
+        needs = [
+            supplier_prices.shopping_need(
+                key=row["ingredient_type"] if row["ingredient_type"] in {"vg", "pg"} else row["ingredient_id"],
+                label=row["display_name"], quantity=row["still_to_buy_ml"], row_id=row["id"],
+            )
+            for row in inventory if row["still_to_buy_ml"] > 0
+        ]
+        try:
+            supplier_plan = supplier_prices.shopping_plan(needs, supplier_prices.offers_by_item(shopping=True))
+        except ValueError as exc:
+            supplier_error = str(exc)
+        row_id = request.args.get("buy", type=int)
+        if supplier_plan and row_id:
+            mode = request.args.get("basket", "best")
+            choice = supplier_plan.get(mode) if mode in {"best", "single", "confirmed"} else None
+            if choice:
+                purchase_prefill = next((line for line in choice["lines"] if line["need"]["row_id"] == row_id), None)
     return render_template(
         "production_jobs/detail.html",
+        show_supplier_prices=show_supplier_prices,
+        supplier_plan=supplier_plan,
+        supplier_error=supplier_error,
+        supplier_job_id=job_id if show_supplier_prices else None,
+        purchase_prefill=purchase_prefill,
         tab=tab,
         overview=overview,
         job=overview["job"],
@@ -163,7 +192,7 @@ def detail(job_id: int):
         financials=financials,
         pay_summary=pay_sum,
         recipe_picker=picker,
-        can_manage=can_manage_production_jobs(_role(), _uid()),
+        can_manage=can_manage,
         can_produce=can_produce_on_production_jobs(_role(), _uid()),
         job_statuses=pjs.JOB_STATUSES,
     )

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Review Supplier Prices · Lab{% endblock %}
+{% block content %}
+<a class="link-warning" href="{{ url_for('supplier_prices.index') }}">← Supplier prices</a>
+<h1 class="h3 mt-2">{{ doc.channel }} {{ doc.kind }} {{ doc.reference }}</h1>
+<p>{{ doc.dated }} · Document total R{{ doc.total }}</p>
+<form method="post">
+  <input type="hidden" name="token" value="{{ token }}">
+  <section class="card mb-4"><div class="card-body">
+    <h2 class="h5">Order terms</h2>
+    {% if doc.kind == 'quote' %}
+    <label class="form-label" for="vat-mode">VAT on the quoted prices</label>
+    <select class="form-select mb-3" id="vat-mode" name="vat_mode">
+      <option value="unknown">Unconfirmed</option>
+      <option value="included" {% if doc.vat_mode == 'included' %}selected{% endif %}>Confirmed as the final price including any applicable VAT</option>
+      <option value="added" {% if doc.vat_mode == 'added' %}selected{% endif %}>Supplier adds VAT to the listed prices</option>
+    </select>
+    <label class="form-label" for="vat-rate">Supplier VAT percentage (when added)</label>
+    <input class="form-control mb-3" id="vat-rate" name="vat_rate" type="number" step="0.01" min="0" max="100"
+           value="{{ '%g'|format((doc.vat_factor|float - 1) * 100) if doc.vat_mode == 'added' else '' }}">
+    {% else %}
+    <p>Invoice VAT {{ 'added to line prices' if doc.vat_mode == 'added' else 'included in line prices' }}.
+      {% if doc.source_delivery is not none %}Original delivery R{{ doc.source_delivery }}.{% endif %}
+      {% if doc.linked_reference %}Delivery was included with order {{ doc.linked_reference }}.{% endif %}
+    </p>
+    {% endif %}
+    <div class="row g-3">
+      <div class="col-md-4"><label class="form-label" for="delivery">Confirmed delivery (R)</label>
+        <input class="form-control" type="number" step="0.01" min="0" id="delivery" name="delivery" value="{{ doc.delivery or '' }}">
+        <div class="form-text">Enter 0 for free delivery. Leave blank if unknown.</div>
+      </div>
+      <div class="col-md-4"><label class="form-label" for="minimum">Minimum order (R)</label>
+        <input class="form-control" type="number" step="0.01" min="0" id="minimum" name="minimum_spend" value="{{ doc.minimum_spend }}">
+      </div>
+      <div class="col-md-4"><label class="form-label" for="valid-until">Valid until (optional)</label>
+        <input class="form-control" type="date" id="valid-until" name="valid_until" value="{{ doc.valid_until or '' }}">
+      </div>
+    </div>
+    <label class="form-check mt-3">
+      <input class="form-check-input" type="checkbox" name="for_shopping" value="1" {% if doc.for_shopping %}checked{% endif %}>
+      Use these prices and quantities for shopping comparisons
+    </label>
+    <p class="text-secondary mb-0">Enable shopping once the supplier confirms these terms are still available. Reviewed prices can inform recipe estimates.</p>
+  </div></section>
+
+  <h2 class="h5">Match items</h2>
+  <p>Review the exact product and pack. Tick each price you want the Lab to use.</p>
+  <div class="vstack gap-3 mb-4" id="match-lines" data-search-url="{{ url_for('supplier_prices.catalogue') }}">
+  {% for line in lines %}
+    {% set suggested_id, suggested_label = line.suggestion or ('', '') %}
+    <section class="card"><div class="card-body">
+      <h3 class="h6">{{ line.description }}</h3>
+      <p>{{ line.quantity }} × {{ line.pack_size or 'unreadable' }} {{ line.unit }} · R{{ line.line_total }} as listed</p>
+      {% if line.role %}
+        <p>Match: {{ line.role|upper }} base</p>
+      {% else %}
+        <label class="form-label" for="match-{{ line.id }}">Catalogue match</label>
+        <select class="form-select mb-2" name="reference_{{ line.id }}" id="match-{{ line.id }}">
+          <option value="">Choose a match</option>
+          {% if line.reference_id %}
+          <option value="{{ line.reference_id }}" selected>{{ line.match_label }}</option>
+          {% elif suggested_id %}
+          <option value="{{ suggested_id }}" selected>{{ suggested_label }} (suggested)</option>
+          {% endif %}
+        </select>
+        <div class="input-group mb-3">
+          <input class="form-control" type="search" maxlength="100" aria-label="Search catalogue for {{ line.description }}" placeholder="Search catalogue by name or brand">
+          <button class="btn btn-outline-light" type="button" data-find-match>Search</button>
+          <span class="w-100 small text-secondary" role="status"></span>
+        </div>
+      {% endif %}
+      <label class="form-check">
+        <input class="form-check-input" type="checkbox" name="review_{{ line.id }}" value="1" {% if line.reviewed %}checked{% endif %} {% if not line.pack_size %}disabled{% endif %}>
+        Confirm price and match
+      </label>
+    </div></section>
+  {% endfor %}
+  </div>
+  <button class="btn btn-warning">Save reviewed prices</button>
+</form>
+<script src="{{ url_for('static', filename='lab-supplier-review.js') }}" defer></script>
+{% endblock %}

@@ -64,7 +64,14 @@ def cost_calculator():
         "save_catalogue_override": "/recipes/cost-calculator/override",
         "save_price_override": "/recipes/cost-calculator/price-override",
     }
-    return render_template("recipe_cost_calculator.html", api_urls=api_urls, **(ctx or {}))
+    from services.supplier_prices import packaging_prices
+
+    supplier_mode_available = bool(current_app.config.get("TVW_ENABLE_LAB_MODULES"))
+    packaging = packaging_prices() if supplier_mode_available else {}
+    return render_template(
+        "recipe_cost_calculator.html", api_urls=api_urls, supplier_packaging=packaging,
+        supplier_mode_available=supplier_mode_available, **(ctx or {}),
+    )
 
 
 @recipes_bp.route("/recipes/cost-calculator/calculate")
@@ -107,11 +114,18 @@ def cost_calculator_calculate():
         pg_ratio=_f("pg_ratio", 30.0),
     )
 
+    pricing_basis = request.args.get("pricing_basis", "catalogue")
+    if pricing_basis not in {"catalogue", "supplier"}:
+        return jsonify({"status": "error", "message": "Choose catalogue or supplier pricing."}), 400
+    if pricing_basis == "supplier" and not current_app.config.get("TVW_ENABLE_LAB_MODULES"):
+        return jsonify({"status": "error", "message": "Supplier pricing is available in the LAB."}), 400
+
     try:
         result = build_batch_cost_for_recipe(
             recipe_id=recipe_id,
             recipe_version_id=recipe_version_id,
             inputs=inputs,
+            use_supplier_prices=pricing_basis == "supplier",
         )
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400

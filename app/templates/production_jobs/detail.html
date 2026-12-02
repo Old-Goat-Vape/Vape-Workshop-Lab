@@ -246,6 +246,9 @@
 {% endif %}
 
 {% if tab == 'ingredients' %}
+{% if show_supplier_prices %}
+{% include "partials/lab_supplier_plan.html" %}
+{% endif %}
 <div class="table-responsive pj-board p-2 mb-4">
   <table class="table table-dark table-sm align-middle mb-0" style="--bs-table-bg:transparent;">
     <thead class="small text-secondary">
@@ -303,43 +306,46 @@
 
 {% if can_manage and inventory %}
 <section class="pj-board p-3" style="max-width:640px;">
-  <h2 class="h6 text-warning mb-3">Record purchase</h2>
+  <h2 class="h6 text-warning mb-3" id="record-purchase">Record purchase</h2>
+  {% if purchase_prefill %}
+  <p>From {{ purchase_prefill.offer.channel }} {{ purchase_prefill.offer.kind }} dated {{ purchase_prefill.offer.dated }}. Confirm the item amount paid. Record shared delivery under Costs to count it once.</p>
+  {% endif %}
   <form method="post" action="{{ url_for('production_jobs.record_purchase', job_id=job.id) }}" class="row g-2">
     <div class="col-12">
       <label class="form-label small text-secondary" for="inventory_id">Ingredient</label>
       <select class="form-select bg-black border-secondary" name="inventory_id" id="inventory_id" required>
         {% for i in inventory %}
-        <option value="{{ i.id }}">{{ i.display_name }}</option>
+        <option value="{{ i.id }}" {% if purchase_prefill and purchase_prefill.need.row_id == i.id %}selected{% endif %}>{{ i.display_name }}</option>
         {% endfor %}
       </select>
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="quantity_ml">Quantity (ml)</label>
-      <input class="form-control bg-black border-secondary" type="number" step="any" min="0.01" name="quantity_ml" id="quantity_ml" required>
+      <input class="form-control bg-black border-secondary" type="number" step="any" min="0.01" name="quantity_ml" id="quantity_ml" value="{{ purchase_prefill.amount if purchase_prefill else '' }}" required>
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="pack_count">Pack count</label>
-      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_count" id="pack_count">
+      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_count" id="pack_count" value="{{ purchase_prefill.count if purchase_prefill else '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="pack_size_ml">Pack size (ml)</label>
-      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_size_ml" id="pack_size_ml">
+      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_size_ml" id="pack_size_ml" value="{{ purchase_prefill.offer.pack_size if purchase_prefill else '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="pack_price">Pack price (R)</label>
-      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_price" id="pack_price">
+      <input class="form-control bg-black border-secondary" type="number" step="any" name="pack_price" id="pack_price" value="{{ ('%.4f'|format(purchase_prefill.offer.pack_price)) if purchase_prefill else '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="total_paid">Total paid (R)</label>
-      <input class="form-control bg-black border-secondary" type="number" step="any" name="total_paid" id="total_paid">
+      <input class="form-control bg-black border-secondary" type="number" step="any" name="total_paid" id="total_paid" value="{{ ('%.2f'|format(purchase_prefill.total / 100)) if purchase_prefill else '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label small text-secondary" for="source">Source</label>
-      <input class="form-control bg-black border-secondary" name="source" id="source" placeholder="BLCK / other">
+      <input class="form-control bg-black border-secondary" name="source" id="source" value="{{ purchase_prefill.offer.channel if purchase_prefill else '' }}" placeholder="BLCK / other">
     </div>
     <div class="col-12">
       <label class="form-label small text-secondary" for="note">Note</label>
-      <input class="form-control bg-black border-secondary" name="note" id="note">
+      <input class="form-control bg-black border-secondary" name="note" id="note" value="{{ purchase_prefill.offer.kind|capitalize ~ ' ' ~ purchase_prefill.offer.reference ~ ' · ' ~ purchase_prefill.offer.dated if purchase_prefill else '' }}">
     </div>
     <div class="col-12">
       <button type="submit" class="btn btn-outline-warning">Record purchase</button>

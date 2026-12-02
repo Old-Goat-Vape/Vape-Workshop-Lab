@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from models import cost_catalogue_repo, inventory_repo, recipes_repo
-from services import catalogue_price_resolver
+from services import catalogue_price_resolver, supplier_prices
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,7 @@ def resolve_ingredients_for_costing(
     raw_ingredients: List[Dict[str, Any]],
     catalogue_rows: Optional[List[Dict[str, Any]]] = None,
     overrides: Optional[Dict[int, Dict[str, Any]]] = None,
+    supplier_offers: dict | None = None,
 ) -> List[Dict[str, Any]]:
     """Apply price resolution priority: manual price > catalogue override > auto-resolve > linked row."""
     catalogue = catalogue_rows if catalogue_rows is not None else cost_catalogue_repo.fetch_all_catalogue_for_costing()
@@ -82,6 +83,14 @@ def resolve_ingredients_for_costing(
         elif resolution.get("status") == "check_match" and effective_price is not None:
             price_source = "auto_low_confidence"
 
+        imported = None
+        if supplier_offers and not manual_price_active:
+            exact_id = int(catalogue_override_id or ingredient_id)
+            imported = supplier_prices.best_rate(supplier_offers.get(exact_id, []))
+            if imported:
+                effective_price = imported["price_per_ml"]
+                price_source = "supplier_document"
+                match_status = "reviewed_supplier"
         missing = ingredient_price_missing(effective_price)
         row.update(
             {
@@ -92,6 +101,7 @@ def resolve_ingredients_for_costing(
                 "resolved_catalogue_id": resolution.get("catalogue_id"),
                 "resolved_label": resolution.get("resolved_label") or "",
                 "price_source": price_source,
+                "supplier_price": imported,
                 "manual_price_per_ml": float(manual_price) if manual_price_active else None,
                 "manual_price_active": manual_price_active,
                 "catalogue_candidates": resolution.get("candidates") or [],
@@ -129,6 +139,7 @@ def compute_concentrate_cost_per_ml(ingredients: List[Dict[str, Any]]) -> tuple[
             "resolved_catalogue_id": ing.get("resolved_catalogue_id"),
             "resolved_label": ing.get("resolved_label") or "",
             "price_source": ing.get("price_source") or "",
+            "supplier_price": ing.get("supplier_price"),
             "manual_price_per_ml": ing.get("manual_price_per_ml"),
             "manual_price_active": bool(ing.get("manual_price_active")),
             "catalogue_candidates": ing.get("catalogue_candidates") or [],
@@ -141,6 +152,7 @@ def calculate_batch_cost(
     *,
     ingredients: List[Dict[str, Any]],
     inputs: BatchCostInputs,
+    supplier_bases: dict | None = None,
 ) -> Dict[str, Any]:
     """Pure batch costing from recipe ingredient rows + user assumptions."""
     batch_ml = max(0.0, float(inputs.batch_volume_ml or 0.0))
@@ -194,6 +206,7 @@ def calculate_batch_cost(
                 nicotine_percent=nic_pct_total,
                 vg_ratio=float(getattr(inputs, "vg_ratio", 70.0) or 70.0),
                 pg_ratio=float(getattr(inputs, "pg_ratio", 30.0) or 30.0),
+                **({"supplier_bases": supplier_bases} if supplier_bases else {}),
             )
             total_base_cost = float(canonical_base.get("total_base_cost") or 0.0)
             total_pg_cost = float(canonical_base.get("total_pg_cost") or 0.0)
@@ -324,6 +337,7 @@ def build_batch_cost_for_recipe(
     recipe_id: int,
     recipe_version_id: int | None = None,
     inputs: BatchCostInputs,
+    use_supplier_prices: bool = False,
 ) -> Dict[str, Any]:
     version_id = recipes_repo.resolve_recipe_version_id_for_mix(
         recipe_id=int(recipe_id),
@@ -334,14 +348,36 @@ def build_batch_cost_for_recipe(
     raw_ingredients = recipes_repo.fetch_version_items_with_pricing(version_id)
     catalogue = cost_catalogue_repo.fetch_all_catalogue_for_costing()
     overrides = cost_catalogue_repo.fetch_cost_overrides_for_version(recipe_id=int(recipe_id), version_id=version_id)
+    supplier_offers = supplier_prices.offers_by_item() if use_supplier_prices else {}
     ingredients = resolve_ingredients_for_costing(
         recipe_id=int(recipe_id),
         version_id=version_id,
         raw_ingredients=raw_ingredients,
         catalogue_rows=catalogue,
         overrides=overrides,
+        supplier_offers=supplier_offers,
     )
-    result = calculate_batch_cost(ingredients=ingredients, inputs=inputs)
+    supplier_bases = {role: rate for role in ("vg", "pg")
+                      if (rate := supplier_prices.best_rate(supplier_offers.get(role, [])))}
+    result = calculate_batch_cost(ingredients=ingredients, inputs=inputs, supplier_bases=supplier_bases)
+    result["pricing_basis"] = "supplier" if use_supplier_prices else "catalogue"
+    if use_supplier_prices:
+        fallback_count = sum(
+            not line.get("supplier_price") and not line["manual_price_active"] and not line["missing_price"]
+            for line in ingredients
+        )
+        if fallback_count:
+            result["warnings"].append(
+                f"Using catalogue prices for {fallback_count} ingredient(s) without a reviewed supplier price."
+            )
+        base_fallback = [
+            role.upper() for role in ("vg", "pg")
+            if (result["canonical_base"] or {}).get(role, {}).get("status") == "active"
+            and role not in supplier_bases
+        ]
+        if base_fallback:
+            result["warnings"].append(f"Using scraped base prices for {' and '.join(base_fallback)}.")
+
     result["recipe_meta"] = {
         "recipe_id": int(recipe_id),
         "recipe_name": (recipe or {}).get("name") or "",
