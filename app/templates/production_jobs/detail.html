@@ -38,19 +38,72 @@
   {% endif %}
 </div>
 
+<ul class="nav gap-3 mb-4 border-bottom border-secondary pb-2 flex-wrap">
+  {% for t, label in [('overview','Overview'),('recipes','Recipes'),('production','Production'),('ingredients','Ingredients'),('costs','Costs'),('pay','Production Pay')] %}
+  {% if t != 'costs' or can_compare_suppliers %}
+  <li class="nav-item">
+    <a class="nav-link px-0 pj-tab {% if tab == t %}active{% endif %}" href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind, **(quote_inputs if t in ['overview', 'costs'] else {})) }}">{{ label }}</a>
+  </li>
+  {% endif %}
+  {% endfor %}
+</ul>
+
+{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+{% if quote_actions %}
+<section class="pj-board p-3 p-md-4 mb-4" id="customer-order" aria-labelledby="customer-order-heading">
+  <h2 class="h5 mb-3" id="customer-order-heading">Customer order</h2>
+  {% if job.revenue_mode == 'actual' %}
+  <p class="mb-0">Sale recorded · R{{ '{:,.2f}'.format(job.revenue_amount) }}</p>
+  {% elif job.status == 'cancelled' %}
+  <p class="mb-0">Order cancelled.</p>
+  {% elif not recipes %}
+  <a class="btn btn-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='recipes') }}">Add bottles</a>
+  {% else %}
+    <ul class="list-unstyled mb-2">
+      {% for item in recipes %}
+      <li>{{ item.target_bottle_count }} × {{ item.recipe_name }} · {{ '%g'|format(item.target_bottle_size_ml) }} ml</li>
+      {% endfor %}
+    </ul>
+    {% if job.quoted_amount_cents is not none %}
+    <p class="fw-semibold mb-2">Saved quote · R{{ '{:,.2f}'.format(job.quoted_amount_cents / 100) }}</p>
+    {% endif %}
+    {% if job.status != 'complete' %}
+    {% if job.quoted_amount_cents is not none %}<details class="mb-3"><summary>Change quote</summary>{% endif %}
+    <form id="save-customer-quote" method="post" action="{{ url_for('production_jobs.save_order_action', job_id=job.id) }}" class="d-flex flex-wrap gap-2 align-items-end my-2">
+      <input type="hidden" name="token" value="{{ quote_actions.token }}">
+      <input type="hidden" name="action" value="quote">
+      <div><label class="form-label" for="customer-order-amount">Total to quote (R)</label>
+        <input class="form-control" id="customer-order-amount" name="amount" type="number" inputmode="decimal" min="0" max="1000000000" step="0.01"
+               value="{{ '%.2f'|format(quote_actions.suggested_cents / 100) if quote_actions.suggested_cents is not none else '' }}" required></div>
+      <button class="btn btn-warning" type="submit">Save quote</button>
+    </form>
+    {% if job.quoted_amount_cents is not none %}</details>{% endif %}
+    {% endif %}
+    {% if job.quoted_amount_cents is not none and quote_actions.ready_to_sell %}
+    <form id="record-quoted-sale" method="post" action="{{ url_for('production_jobs.save_order_action', job_id=job.id) }}">
+      <input type="hidden" name="token" value="{{ quote_actions.token }}">
+      <input type="hidden" name="action" value="sale">
+      <input type="hidden" name="amount" value="{{ '%.2f'|format(job.quoted_amount_cents / 100) }}">
+      <button type="submit" class="btn btn-warning">Record sale at quoted price</button>
+    </form>
+    {% elif job.quoted_amount_cents is not none %}
+    <div class="d-flex flex-wrap gap-2">
+      {% for item in recipes if item.remaining_bottles > 0 and not item.in_progress_ml %}
+      <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.mix_for_job', job_id=job.id, job_recipe_id=item.id) }}">Mix {{ item.recipe_name }} · {{ '%g'|format(item.remaining_bottles) }} left</a>
+      {% endfor %}
+      {% if overview.in_progress_ml %}
+      <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='production') }}">View mixes in progress</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
 {% if can_compare_suppliers %}
 <div class="d-flex flex-wrap gap-2 mb-3">
   <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='compare-suppliers') }}">Compare supplier prices</a>
 </div>
 {% endif %}
-
-<ul class="nav gap-3 mb-4 border-bottom border-secondary pb-2 flex-wrap">
-  {% for t, label in [('overview','Overview'),('recipes','Recipes'),('production','Production'),('ingredients','Ingredients'),('costs','Costs'),('pay','Production Pay')] %}
-  <li class="nav-item">
-    <a class="nav-link px-0 pj-tab {% if tab == t %}active{% endif %}" href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind, **(quote_inputs if t in ['overview', 'costs'] else {})) }}">{{ label }}</a>
-  </li>
-  {% endfor %}
-</ul>
 
 {% if tab == 'overview' %}
 <section class="pj-board p-3 p-md-4 mb-4">
@@ -77,9 +130,8 @@
   <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Pay owed</div><div class="fw-semibold text-warning">R{{ '%.0f'|format(overview.production_pay_owed) }}</div></div></div>
   <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Purchase spend</div><div class="fw-semibold">R{{ '%.0f'|format(overview.purchase_spend) }}</div></div></div>
   <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Revenue</div><div class="fw-semibold" style="color:#5ec8d8;">R{{ '%.0f'|format(overview.revenue) }}</div></div></div>
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Costs recorded</div><div class="fw-semibold">R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</div></div></div>
+  {% if financials %}<div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Costs recorded</div><div class="fw-semibold">R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</div></div></div>{% endif %}
 </div>
-{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
 {% if can_compare_suppliers %}
 <section class="pj-board p-3 p-md-4 mb-4" aria-labelledby="job-buying-summary">
   <h2 class="h5" id="job-buying-summary">Buying at a glance</h2>
@@ -404,7 +456,6 @@
 {% endif %}
 
 {% if tab == 'costs' and financials %}
-{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
 {% if can_compare_suppliers %}
 <section class="pj-board p-3 p-md-4 mb-4" style="max-width:720px;">
   <h2 class="h5">Supplier estimate for remaining ingredients and bottles</h2>

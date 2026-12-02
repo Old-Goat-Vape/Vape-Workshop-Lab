@@ -256,36 +256,39 @@ def add_recipe_to_job(
     if carrier not in ("PG", "VG"):
         carrier = "PG"
     db = get_db()
-    cur = db.execute(
-        """
-        INSERT INTO production_job_recipes (
-            production_job_id, recipe_id, recipe_version_id,
-            target_bottle_size_ml, target_bottle_count, target_total_ml,
-            mix_target_nic_mg_ml, mix_pg_ratio, mix_vg_ratio,
-            mix_nic_base_mg_ml, mix_nicotine_carrier,
-            created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-        """,
-        (
-            int(job_id),
-            int(recipe_id),
-            int(recipe_version_id),
-            size,
-            count,
-            target_total,
-            float(mix_target_nic_mg_ml or 0),
-            float(mix_pg_ratio),
-            float(mix_vg_ratio),
-            float(mix_nic_base_mg_ml or 100),
-            carrier,
-        ),
-    )
-    job_recipe_id = int(cur.lastrowid)
-    db.execute(
-        "UPDATE production_jobs SET updated_at = datetime('now') WHERE id = ?",
-        (int(job_id),),
-    )
-    db.commit()
+    with db:
+        result = db.execute(
+            """UPDATE production_jobs SET quoted_amount_cents = NULL, updated_at = datetime('now')
+               WHERE id = ? AND (quoted_amount_cents IS NULL OR revenue_mode != 'actual')""",
+            (int(job_id),),
+        )
+        if not result.rowcount:
+            raise ValueError("This quoted order has already been sold.")
+        cur = db.execute(
+            """
+            INSERT INTO production_job_recipes (
+                production_job_id, recipe_id, recipe_version_id,
+                target_bottle_size_ml, target_bottle_count, target_total_ml,
+                mix_target_nic_mg_ml, mix_pg_ratio, mix_vg_ratio,
+                mix_nic_base_mg_ml, mix_nicotine_carrier,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+            """,
+            (
+                int(job_id),
+                int(recipe_id),
+                int(recipe_version_id),
+                size,
+                count,
+                target_total,
+                float(mix_target_nic_mg_ml or 0),
+                float(mix_pg_ratio),
+                float(mix_vg_ratio),
+                float(mix_nic_base_mg_ml or 100),
+                carrier,
+            ),
+        )
+        job_recipe_id = int(cur.lastrowid)
     sync_job_inventory_requirements(job_id)
     return job_recipe_id
 
@@ -443,8 +446,8 @@ def start_job_linked_mix(
         target_ml=ml,
         target_nic_mg_ml=float(jr.get("mix_target_nic_mg_ml") or 0),
         nic_base_mg_ml=float(jr.get("mix_nic_base_mg_ml") or 100),
-        pg_ratio=float(jr.get("mix_pg_ratio") or 30),
-        vg_ratio=float(jr.get("mix_vg_ratio") or 70),
+        pg_ratio=float(jr["mix_pg_ratio"]),
+        vg_ratio=float(jr["mix_vg_ratio"]),
         nicotine_carrier=str(jr.get("mix_nicotine_carrier") or "PG"),
         production_job_id=int(jr["production_job_id"]),
         production_job_recipe_id=int(jr["id"]),
@@ -583,8 +586,8 @@ def job_recipe_mix_totals(job_recipe: dict[str, Any]) -> dict[str, Any]:
         target_ml=float(job_recipe["target_total_ml"]),
         target_nic_mg_ml=float(job_recipe.get("mix_target_nic_mg_ml") or 0),
         nic_base_mg_ml=float(job_recipe.get("mix_nic_base_mg_ml") or 100),
-        pg_ratio=float(job_recipe.get("mix_pg_ratio") or 30),
-        vg_ratio=float(job_recipe.get("mix_vg_ratio") or 70),
+        pg_ratio=float(job_recipe["mix_pg_ratio"]),
+        vg_ratio=float(job_recipe["mix_vg_ratio"]),
         nicotine_carrier=str(job_recipe.get("mix_nicotine_carrier") or "PG"),
     )
     return mix.get("totals") or {}
@@ -793,8 +796,8 @@ def _usage_lines_for_volume(*, job_recipe: dict[str, Any], volume_ml: float) -> 
         target_ml=float(volume_ml),
         target_nic_mg_ml=float(job_recipe.get("mix_target_nic_mg_ml") or 0),
         nic_base_mg_ml=float(job_recipe.get("mix_nic_base_mg_ml") or 100),
-        pg_ratio=float(job_recipe.get("mix_pg_ratio") or 30),
-        vg_ratio=float(job_recipe.get("mix_vg_ratio") or 70),
+        pg_ratio=float(job_recipe["mix_pg_ratio"]),
+        vg_ratio=float(job_recipe["mix_vg_ratio"]),
         nicotine_carrier=str(job_recipe.get("mix_nicotine_carrier") or "PG"),
     )
     totals_m = mix.get("totals") or {}

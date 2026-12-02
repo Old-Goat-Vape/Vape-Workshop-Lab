@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 
+from bs4 import BeautifulSoup
+
 from app import app as flask_app
 from db import get_db
 from migrations import run_startup_migrations
@@ -109,6 +111,52 @@ class ProductionJobsPhase2Tests(unittest.TestCase):
                 ).fetchone()["operator_user_id"]),
                 2,
             )
+
+    def test_manager_can_save_menu_quote_and_record_completed_sale(self):
+        with flask_app.app_context():
+            job_id, recipe_id = self._trinidad(count=7)
+            grant_user_capability(2, CAP_PRODUCTION_JOBS_MANAGE)
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, username="Riku", role="member")
+        path = f"/lab/production-jobs/{job_id}"
+        response = self.client.get(path)
+        self.assertNotIn(b"job-quote-profit", response.data)
+        self.assertNotIn(b"Costs recorded", response.data)
+        self.assertEqual(self.client.get(path + "?tab=costs").status_code, 302)
+        page = BeautifulSoup(response.data, "html.parser")
+        quote = page.select_one("#save-customer-quote")
+        fields = {field["name"]: field["value"] for field in quote.select("input")}
+        self.assertEqual(fields["amount"], "1540.00")
+        self.assertEqual(self.client.post(quote["action"], data={**fields, "token": ""}).status_code, 403)
+        self.assertEqual(self.client.post(quote["action"], data=fields).status_code, 302)
+        self.client.post(quote["action"], data={**fields, "action": "sale"})
+        with flask_app.app_context():
+            self.assertEqual(pjs.get_job(job_id)["revenue_mode"], "none")
+            batch = pjs.start_job_linked_mix(job_recipe_id=recipe_id, operator_user_id=2, bottle_count=7)
+            pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])
+        page = BeautifulSoup(self.client.get(path).data, "html.parser")
+        sale = page.select_one("#record-quoted-sale")
+        fields = {field["name"]: field["value"] for field in sale.select("input")}
+        self.client.post(sale["action"], data={**fields, "amount": "1500"})
+        with flask_app.app_context():
+            self.assertEqual(pjs.get_job(job_id)["revenue_mode"], "none")
+        self.client.post(sale["action"], data=fields)
+        with flask_app.app_context():
+            self.assertEqual(pjs.get_job(job_id)["status"], "complete")
+            self.assertEqual(pjs.get_job(job_id)["revenue_amount"], 1540)
+
+    def test_job_preserves_zero_vg_in_estimate_and_consumption(self):
+        with flask_app.app_context():
+            job_id = pjs.create_job(name="Zero VG", created_by_user_id=1)
+            recipe_id = pjs.add_recipe_to_job(
+                job_id=job_id, recipe_id=10, recipe_version_id=100, target_bottle_size_ml=30,
+                target_bottle_count=1, mix_pg_ratio=100, mix_vg_ratio=0,
+            )
+            self.assertEqual(pjs.job_recipe_mix_totals(pjs.get_job_recipe(recipe_id))["vg_ml"], 0)
+            self.assertFalse(any(row["ingredient_type"] == "vg" for row in pjs.list_job_inventory(job_id)))
+            batch = pjs.start_job_linked_mix(job_recipe_id=recipe_id, operator_user_id=1, bottle_count=1)
+            pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])
+            self.assertAlmostEqual(sum(row["used_ml"] for row in pjs.list_job_inventory(job_id)), 30)
 
     def test_riku_permissions_no_manage_no_lab_bridge(self):
         with flask_app.app_context():

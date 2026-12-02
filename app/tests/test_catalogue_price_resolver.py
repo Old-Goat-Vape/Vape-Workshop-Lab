@@ -78,6 +78,14 @@ class CataloguePriceResolverTests(unittest.TestCase):
         self.assertEqual(result["status"], "missing")
         self.assertTrue(result["missing_price"])
 
+    def test_ice_does_not_inherit_woodspice_price(self):
+        ing = {"ingredient_id": 1, "brand": "FLV", "name": "Ice"}
+        catalogue = [_row(2, "Flavorah", "Woodspice Concentrate", 5.90)]
+        result = catalogue_price_resolver.resolve_price_item(ing, catalogue)
+        self.assertEqual(result["status"], "check_match")
+        self.assertIsNone(result["price_per_ml"])
+        self.assertTrue(result["missing_price"])
+
     def test_manual_catalogue_override(self):
         catalogue = [
             _row(1, "INW", "Biscuit", 0.0),

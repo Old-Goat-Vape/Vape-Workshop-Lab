@@ -341,14 +341,22 @@ class SupplierPriceTests(unittest.TestCase):
         incomplete = self.client.get(url + "?tab=costs&markup=25")
         self.assertEqual(incomplete.status_code, 200)
         self.assertIn(b"Priced subtotal", incomplete.data)
-        self.assertNotIn(b"Client price with markup", incomplete.data)
+        self.assertNotIn(b"Cost plus markup", incomplete.data)
+        self.assertEqual(BeautifulSoup(incomplete.data, "html.parser").select_one("#job-quote-profit").get_text(strip=True), "Costs incomplete")
         rates = {f'rate_ingredient-{row["id"]}': "0.10" for row in stock if row["ingredient_type"] in {"pg", "vg"}}
         result = self.client.get(url, query_string={"markup": "25", "extras": "10", **rates})
         self.assertEqual(result.status_code, 200)
         self.assertIn(b"Estimated job cost", result.data)
-        self.assertIn(b"Client price with markup", result.data)
-        self.assertIn(b"R87.00", result.data)
-        self.assertIn(b"R108.75", result.data)
+        page = BeautifulSoup(result.data, "html.parser")
+        self.assertEqual(page.select_one("#job-quote-cost").get_text(strip=True), "R87.00")
+        self.assertEqual(page.select_one("#job-quote-sale").get_text(strip=True), "R108.75")
+        self.assertEqual(page.select_one("#job-quote-profit").get_text(strip=True), "R21.75")
+        self.assertFalse(page.select_one("#job-quote-estimate details").has_attr("open"))
+        manual = self.client.get(url, query_string={"quote_total": "80", "markup": "25", "extras": "10", **rates})
+        page = BeautifulSoup(manual.data, "html.parser")
+        self.assertEqual(page.select_one("#job-quote-sale").get_text(strip=True), "R80.00")
+        self.assertEqual(page.select_one("#job-quote-profit").get_text(strip=True), "−R7.00")
+        self.assertIn(b"below your estimated cost", manual.data)
         comparison = self.client.get(url, query_string={
             **rates, "tab": "costs", f"retail_{job_recipe_id}": "75", "extras": "10",
             "labour_per_bottle": "5", "target_margin": "40", "discount": "20",
@@ -376,6 +384,11 @@ class SupplierPriceTests(unittest.TestCase):
         self.assertEqual(single["max_discount"], Decimal("24.25"))
         self.assertTrue(single["meets_target"])
         self.assertEqual(single["markup"]["revenue"], 12499)
+        self.assertEqual(single["headline"], single["discounted"])
+
+        menu_price = job_retail_pricing.price_options([product], {**estimate, "client_price": None}, book, {})
+        self.assertEqual(menu_price["headline"], menu_price["retail"])
+        self.assertEqual(menu_price["headline"]["profit"], 12001)
 
         batch = {**product, "target_bottle_count": 1000, "target_bottle_size_ml": 30, "mix_target_nic_mg_ml": 10}
         large = job_retail_pricing.price_options([batch], {**estimate, "total": 8000001}, book,
@@ -386,10 +399,14 @@ class SupplierPriceTests(unittest.TestCase):
         self.assertEqual(large["unit_floor"], 13334)
         self.assertEqual(large["max_discount"], Decimal("11.11"))
         self.assertFalse(large["meets_target"])
+        self.assertEqual(large["headline"], large["discounted"])
 
         custom = {**product, "id": 2, "mix_target_nic_mg_ml": 4}
         mixed = job_retail_pricing.price_options([batch, custom], estimate, book, {})
         self.assertIsNone(mixed["retail"])
+        custom_quote = job_retail_pricing.price_options([custom], {**estimate, "client_price": None}, book, {"target_margin": "40"})
+        self.assertEqual(custom_quote["headline"]["revenue"], 16665)
+        self.assertEqual(custom_quote["headline"]["profit"], 6666)
         incomplete = job_retail_pricing.price_options(
             [batch, custom], {**estimate, "missing": 1, "client_price": None}, book,
             {"retail_2": "225", "target_margin": "40", "discount": "10"},

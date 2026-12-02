@@ -15,7 +15,8 @@ SALT_NICOTINE_FALLBACKS = (
     ("AuNic", "AuNic - Salt Nicotine"),
 )
 
-AUTO_SELECT_MIN_SCORE = 65
+# Manufacturer and price alone are worth 65. Require name evidence as well.
+AUTO_SELECT_MIN_SCORE = 66
 AMBIGUOUS_SCORE_GAP = 5
 
 _BRAND_ALIAS_MAP: Dict[str, str] = {
@@ -100,11 +101,11 @@ def score_catalogue_match(
     if rn and cn:
         if rn == cn:
             score += 40
-        elif cn.startswith(rn):
+        elif cn.startswith(rn + " "):
             score += 25
-        elif rn in cn:
+        elif f" {rn} " in f" {cn} ":
             score += 20
-        elif cn in rn:
+        elif f" {cn} " in f" {rn} ":
             score += 15
 
     if _price_positive(price_per_ml):
@@ -307,21 +308,19 @@ def resolve_price_item(
 
     if top_score >= AUTO_SELECT_MIN_SCORE and (top_score - second_score) >= AMBIGUOUS_SCORE_GAP:
         status = "resolved"
-    elif len(priced) == 1:
-        status = "resolved"
     else:
         status = "check_match"
 
     return {
         "status": status,
-        "catalogue_id": int(top_row["id"]),
+        "catalogue_id": int(top_row["id"]) if status == "resolved" else None,
         "catalogue_brand": str(top_row.get("brand") or ""),
         "catalogue_name": str(top_row.get("name") or ""),
-        "resolved_label": _catalogue_label(top_row),
-        "price_per_ml": price,
+        "resolved_label": _catalogue_label(top_row) if status == "resolved" else "",
+        "price_per_ml": price if status == "resolved" else None,
         "confidence_score": top_score,
         "candidates": candidates,
-        "missing_price": False,
+        "missing_price": status != "resolved",
     }
 
 
