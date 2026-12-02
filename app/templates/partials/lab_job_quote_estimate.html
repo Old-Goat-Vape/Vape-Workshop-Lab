@@ -31,6 +31,10 @@
       {% endif %}
     </div>
   </dl>
+  {% set brand_estimates = quote_estimate.source_counts.get('brand_estimate', 0) %}
+  {% if brand_estimates %}
+  <p class="small text-secondary mb-2">{{ brand_estimates }} Flavorah {{ 'cost uses' if brand_estimates == 1 else 'costs use' }} an estimated rate from BLCK.</p>
+  {% endif %}
   {% if quote_error %}<p role="alert" class="text-warning">{{ quote_error }}</p>{% endif %}
   {% if sale and sale.profit is not none and sale.profit < 0 %}
   <p class="text-warning mb-2">This selling price is below your estimated cost.</p>
@@ -56,6 +60,7 @@
           {{ quote_estimate.source_counts.get('catalogue', 0) }} catalogue ·
           {{ quote_estimate.source_counts.get('entered', 0) }} entered ·
           {{ quote_estimate.source_counts.get('allowance', 0) }} default allowances
+          {% if brand_estimates %} · {{ brand_estimates }} Flavorah estimates{% endif %}
         </p>
         <div class="table-responsive"><table class="table table-dark table-sm mt-2 mb-0">
           <thead><tr><th>Item</th><th>Required</th><th>Price source</th><th class="text-end">Cost</th></tr></thead>
@@ -66,6 +71,9 @@
               <td>{{ '%g'|format(line.quantity) }} {{ line.unit }}</td>
               <td>
                 {% if line.editable %}
+                {% if line.basis == 'brand_estimate' %}
+                <div class="small mb-1">{{ line.source }} · R{{ '%.4f'|format(line.rate) }}/{{ line.unit }}</div>
+                {% endif %}
                 <label class="visually-hidden" for="rate-{{ line.key }}">Estimate rate for {{ line.label }} in rand per {{ line.unit }}</label>
                 <input class="form-control form-control-sm" style="min-width:8rem" id="rate-{{ line.key }}" form="quote-estimate-form"
                        name="rate_{{ line.key }}" type="number" min="0" max="10000000" step="0.0001"

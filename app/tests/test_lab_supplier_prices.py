@@ -323,6 +323,51 @@ class SupplierPriceTests(unittest.TestCase):
             baseline = job_quote_estimate.estimate_job(*args, use_supplier=False)
             self.assertEqual([entry["amount"] for entry in baseline["rows"][:2]], [2400, 2200])
 
+    def test_job_quote_matches_verified_supplier_names_without_guessing(self):
+        from services import job_quote_estimate
+
+        with flask_app.app_context():
+            db = get_db()
+            ingredients = [
+                (201, "CAP", "Fizz Pop"), (202, "CAP", "Sugar Cookie"),
+                (203, "Sobucky Super Aromas", "Ripe Cherry"), (204, "FLV", "Ice"),
+                (205, "CAP", "Sugar Cookie V2"), (206, "FLV", "Blood Orange"),
+            ]
+            db.executemany("INSERT INTO flavor_reference (id, brand, name, category, active) VALUES (?, ?, ?, 'Flavor', 1)",
+                           ingredients)
+            db.executemany(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, vendor, product_title, variant_title,
+                    pack_volume_ml, pack_price, price_per_ml, available, last_scraped)
+                   VALUES (?, ?, ?, ?, '10ml', 10, ? * 10, ?, 1, '2026-10-07')""",
+                [(str(i), str(i), vendor, title, rate, rate) for i, (vendor, title, rate) in enumerate([
+                    ("CAP", "Fizz Pop Enhancer Concentrate (CAP)", 3.5),
+                    ("CAP", "Sugar Cookie V1 Concentrate** (CAP)", 4.5),
+                    ("SA", "Ripe Cherry Concentrate (S/SUPA)", 2.9),
+                    ("FLV", "Woodspice Concentrate (FLV)", 5.9),
+                    ("BV", "BLCK Ice 30% WS23 Additive (BV)", 3.5),
+                    ("FLV", "Blood Orange Concentrate (FLV)", 7.9),
+                    ("FLV", "Blueberry Concentrate (FLV)", 6.9),
+                    ("FLV", "Blueberry Concentrate (FLV)", 8.9),
+                ], start=1)],
+            )
+            stock = [{"id": i, "ingredient_id": i, "ingredient_type": "flavor",
+                      "display_name": name, "required_ml": 1} for i, _, name in ingredients]
+            args = ({}, [{"target_bottle_count": 1, "target_bottle_size_ml": 30}], stock)
+            result = job_quote_estimate.estimate_job(*args)
+            costs = {line["key"]: line for line in result["rows"]}
+            self.assertEqual([costs[f"ingredient-{i}"]["amount"] for i, _, _ in ingredients],
+                             [350, 450, 290, 690, None, 790])
+            self.assertEqual(costs["ingredient-204"]["basis"], "brand_estimate")
+            self.assertTrue(costs["ingredient-204"]["editable"])
+            self.assertIn("median of 3 flavours", costs["ingredient-204"]["source"])
+            self.assertEqual(costs["ingredient-206"]["basis"], "catalogue")
+            manual = job_quote_estimate.estimate_job(*args, rates={"ingredient-204": Decimal("5.00")})
+            self.assertEqual(manual["rows"][3]["amount"], 500)
+            self.assertEqual(manual["rows"][3]["basis"], "entered")
+            db.execute("UPDATE blck_product_variants SET available=0 WHERE vendor='FLV'")
+            self.assertIsNone(job_quote_estimate.estimate_job(*args)["rows"][3]["amount"])
+
     def test_full_job_quote_can_be_priced_before_any_purchase(self):
         with flask_app.app_context():
             db = get_db()
