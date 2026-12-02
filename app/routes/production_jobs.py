@@ -16,7 +16,7 @@ from flask import (
 from models import recipes_repo
 from services import production_job_finance_service as finance
 from services import production_job_service as pjs
-from services import production_pay_service as pay, supplier_prices, job_supplier_prices
+from services import production_pay_service as pay, supplier_prices, job_supplier_prices, job_quote_estimate
 from services.recipe_cost_calculator_service import recipe_picker_rows
 from utils.auth import (
     can_access_private_costs,
@@ -162,9 +162,17 @@ def detail(job_id: int):
         nicotine_kind = None
     nicotine_selection = None
     catalogue_prices = []
-    if can_compare_suppliers and tab in {"ingredients", "costs"}:
+    supplier_documents = None
+    if can_compare_suppliers and tab in {"overview", "ingredients", "costs"}:
+        if tab == "overview":
+            inventory = pjs.list_job_inventory(job_id)
+            documents = supplier_prices.documents()
+            supplier_documents = {
+                "imported": len(documents),
+                "reviewed": sum(bool(document["reviewed"]) for document in documents),
+            }
         needs, nicotine_selection = job_supplier_prices.buying_needs(inventory, overview["recipes"], nicotine_kind)
-        catalogue_prices = job_supplier_prices.catalogue_prices(needs)
+        catalogue_prices = job_supplier_prices.catalogue_prices(needs + nicotine_selection["catalogue_needs"])
         try:
             supplier_plan = supplier_prices.shopping_plan(needs, supplier_prices.offers_by_item(shopping=True))
         except ValueError as exc:
@@ -175,11 +183,32 @@ def detail(job_id: int):
             choice = supplier_plan.get(mode) if mode in {"best", "single", "confirmed"} else None
             if choice:
                 purchase_prefill = next((line for line in choice["lines"] if line["need"]["row_id"] == row_id), None)
+    quote_estimate = None
+    quote_error = None
+    if can_compare_suppliers and tab in {"overview", "costs"}:
+        rates = {}
+        try:
+            markup = job_quote_estimate.quote_input(request.args.get("markup"), maximum=10000)
+            extras = job_quote_estimate.quote_input(request.args.get("extras"), maximum=10000000)
+            rates = {
+                key.removeprefix("rate_"): job_quote_estimate.quote_input(value, maximum=10000000)
+                for key, value in request.args.items() if key.startswith("rate_")
+            }
+        except ValueError as exc:
+            quote_error = str(exc)
+            markup, extras = None, None
+        quote_estimate = job_quote_estimate.estimate_job(
+            overview["job"], overview["recipes"], inventory, nicotine_kind=nicotine_kind,
+            markup=markup, extras=extras, rates=rates,
+        )
     return render_template(
         "production_jobs/detail.html",
+        quote_estimate=quote_estimate,
+        quote_error=quote_error,
         can_compare_suppliers=can_compare_suppliers,
         supplier_plan=supplier_plan,
         catalogue_prices=catalogue_prices,
+        supplier_documents=supplier_documents,
         nicotine_kind=nicotine_kind,
         nicotine_selection=nicotine_selection,
         supplier_error=supplier_error,

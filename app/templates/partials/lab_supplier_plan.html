@@ -52,7 +52,8 @@
       <button class="btn btn-outline-warning">Apply</button>
     </form>
     {% elif nicotine_selection and nicotine_selection.mixed %}
-    <p class="text-warning">This job uses more than one nicotine specification. Price the different strengths and carriers separately.</p>
+    <p class="text-warning">This job has mixed nicotine requirements. The catalogue prices below show compatible types by strength and carrier. Confirm the type for each before buying.</p>
+    {% include "partials/lab_job_nicotine_requirements.html" %}
     {% endif %}
     {% if supplier_job_id %}
     <p class="text-secondary small">Bottle counts come from the remaining production target. Check any packaging you already have before ordering.</p>
@@ -78,16 +79,7 @@
     <details class="mt-3" open>
       <summary>BLCK catalogue prices for bottles and nicotine</summary>
       <p class="small text-secondary">Scraped prices before delivery. Check stock quantities with BLCK.</p>
-      <ul class="list-group list-group-flush">
-      {% for price in catalogue_prices %}
-        <li class="list-group-item px-0">
-          <strong>{{ price.need.label }}</strong> · R{{ '%.2f'|format(price.total / 100) }}<br>
-          {{ price.title }}{% if price.variant %} · {{ price.variant }}{% endif %}
-          · {{ price.count }} × {{ '%g'|format(price.pack) }} {{ price.need.unit }}
-          {% if price.dated %}<span class="text-secondary"> · {{ price.dated }}</span>{% endif %}
-        </li>
-      {% endfor %}
-      </ul>
+      {% include "partials/lab_job_catalogue_prices.html" %}
     </details>
     {% endif %}
   </div>

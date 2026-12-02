@@ -576,6 +576,20 @@ def _ingredient_key(ingredient_type: str, ingredient_id: int | None) -> tuple[st
     return (str(ingredient_type), int(ingredient_id or 0))
 
 
+def job_recipe_mix_totals(job_recipe: dict[str, Any]) -> dict[str, Any]:
+    mix = tvw_mix_service.quick_mix_for_recipe_version(
+        recipe_id=int(job_recipe["recipe_id"]),
+        version_id=int(job_recipe["recipe_version_id"]),
+        target_ml=float(job_recipe["target_total_ml"]),
+        target_nic_mg_ml=float(job_recipe.get("mix_target_nic_mg_ml") or 0),
+        nic_base_mg_ml=float(job_recipe.get("mix_nic_base_mg_ml") or 100),
+        pg_ratio=float(job_recipe.get("mix_pg_ratio") or 30),
+        vg_ratio=float(job_recipe.get("mix_vg_ratio") or 70),
+        nicotine_carrier=str(job_recipe.get("mix_nicotine_carrier") or "PG"),
+    )
+    return mix.get("totals") or {}
+
+
 def compute_job_requirement_lines(job_id: int) -> list[dict[str, Any]]:
     """Roll up required ml across locked job recipe versions (canonical ingredient ids)."""
     recipes = list_job_recipes(job_id)
@@ -606,17 +620,7 @@ def compute_job_requirement_lines(job_id: int) -> list[dict[str, Any]]:
                 display_name=f"{item.get('brand') or ''} {item.get('name') or ''}".strip() or "Flavour",
                 ml=req,
             )
-        mix = tvw_mix_service.quick_mix_for_recipe_version(
-            recipe_id=int(jr["recipe_id"]),
-            version_id=int(jr["recipe_version_id"]),
-            target_ml=target_ml,
-            target_nic_mg_ml=float(jr.get("mix_target_nic_mg_ml") or 0),
-            nic_base_mg_ml=float(jr.get("mix_nic_base_mg_ml") or 100),
-            pg_ratio=float(jr.get("mix_pg_ratio") or 30),
-            vg_ratio=float(jr.get("mix_vg_ratio") or 70),
-            nicotine_carrier=str(jr.get("mix_nicotine_carrier") or "PG"),
-        )
-        totals_m = mix.get("totals") or {}
+        totals_m = job_recipe_mix_totals(jr)
         add_line(ingredient_type=ING_VG, ingredient_id=None, display_name="VG", ml=float(totals_m.get("vg_ml") or 0))
         add_line(ingredient_type=ING_PG, ingredient_id=None, display_name="PG", ml=float(totals_m.get("pg_ml") or 0))
         add_line(

@@ -5,17 +5,18 @@ from decimal import Decimal, ROUND_CEILING
 import re
 
 from db import get_db
-from services import supplier_prices
+from services import production_job_service, supplier_prices
 from services.supplier_product_identity import bottle_identity, bottle_key, nicotine_key
 
 
 def buying_needs(inventory, recipes, nicotine_kind):
-    specs = {
-        (str(recipe.get("mix_nicotine_carrier") or "PG").upper(),
-         Decimal(str(recipe.get("mix_nic_base_mg_ml") or 100)).normalize())
-        for recipe in recipes if float(recipe.get("mix_target_nic_mg_ml") or 0) > 0
-    }
-    spec = next(iter(specs)) if len(specs) == 1 else None
+    nicotine_recipes = defaultdict(list)
+    for recipe in recipes:
+        if float(recipe.get("mix_target_nic_mg_ml") or 0) > 0:
+            spec = (str(recipe.get("mix_nicotine_carrier") or "PG").upper(),
+                    Decimal(str(recipe.get("mix_nic_base_mg_ml") or 100)).normalize())
+            nicotine_recipes[spec].append(recipe)
+    spec = next(iter(nicotine_recipes)) if len(nicotine_recipes) == 1 else None
     key = nicotine_key(nicotine_kind, *spec) if spec else ""
     needs = []
     for row in inventory:
@@ -46,8 +47,30 @@ def buying_needs(inventory, recipes, nicotine_kind):
                 row_id=None, unit="each",
             ))
 
-    open_nicotine = any(row["ingredient_type"] == "nicotine" and row["still_to_buy_ml"] > 0 for row in inventory)
-    return needs, {"spec": spec if open_nicotine else None, "mixed": open_nicotine and len(specs) > 1}
+    open_nicotine = sum(row["still_to_buy_ml"] for row in inventory if row["ingredient_type"] == "nicotine")
+    mixed = open_nicotine > 0 and len(nicotine_recipes) > 1
+    specifications = []
+    catalogue_needs = []
+    if mixed or (open_nicotine > 0 and spec and not key):
+        for (carrier, strength), group in sorted(nicotine_recipes.items()):
+            quantity = open_nicotine
+            if mixed:
+                quantity = sum(production_job_service.job_recipe_mix_totals(recipe).get("nicotine_ml") or 0
+                               for recipe in group)
+            if quantity <= 0:
+                continue
+            if mixed:
+                specifications.append({"carrier": carrier, "strength": strength, "quantity": quantity})
+            for kind in ("freebase", "salt"):
+                catalogue_needs.append(supplier_prices.shopping_need(
+                    key=nicotine_key(kind, carrier, strength),
+                    label=f"{kind.title()} nicotine · {strength:f} mg/ml · {carrier}",
+                    quantity=quantity, row_id=None,
+                ))
+    return needs, {
+        "spec": spec if open_nicotine else None, "mixed": mixed,
+        "specifications": specifications, "catalogue_needs": catalogue_needs,
+    }
 
 
 def catalogue_prices(needs):
@@ -88,6 +111,6 @@ def catalogue_prices(needs):
         if key not in choices or total < choices[key]["total"]:
             choices[key] = {
                 "need": need, "title": row["product_title"], "variant": row["variant_title"],
-                "pack": pack, "count": count, "total": total, "dated": (row["last_scraped"] or "")[:10],
+                "pack": pack, "pack_price": Decimal(str(row["pack_price"])), "count": count, "total": total, "dated": (row["last_scraped"] or "")[:10],
             }
     return [choices[key] for key in relevant if key in choices]

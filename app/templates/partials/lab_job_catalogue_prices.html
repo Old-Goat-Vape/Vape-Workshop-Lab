@@ -1,0 +1,10 @@
+<ul class="list-group list-group-flush">
+{% for price in catalogue_prices %}
+  <li class="list-group-item px-0">
+    <strong>{{ price.need.label }}</strong> · R{{ '%.2f'|format(price.total / 100) }}<br>
+    {{ price.title }}{% if price.variant %} · {{ price.variant }}{% endif %}
+    · {{ price.count }} × {{ '%g'|format(price.pack) }} {{ price.need.unit }}
+    {% if price.dated %}<span class="text-secondary"> · {{ price.dated }}</span>{% endif %}
+  </li>
+{% endfor %}
+</ul>
