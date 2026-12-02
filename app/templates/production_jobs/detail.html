@@ -47,7 +47,7 @@
 <ul class="nav gap-3 mb-4 border-bottom border-secondary pb-2 flex-wrap">
   {% for t, label in [('overview','Overview'),('recipes','Recipes'),('production','Production'),('ingredients','Ingredients'),('costs','Costs'),('pay','Production Pay')] %}
   <li class="nav-item">
-    <a class="nav-link px-0 pj-tab {% if tab == t %}active{% endif %}" href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind) }}">{{ label }}</a>
+    <a class="nav-link px-0 pj-tab {% if tab == t %}active{% endif %}" href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind, **(quote_inputs if t in ['overview', 'costs'] else {})) }}">{{ label }}</a>
   </li>
   {% endfor %}
 </ul>

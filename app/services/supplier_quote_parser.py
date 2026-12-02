@@ -18,7 +18,7 @@ _PDF_ROW = re.compile(
 )
 _EMAIL_ROW = re.compile(r"^(.+?)\s+[-–—]\s*(.*?)\s*:\s*R\s*([\d ,.]+)\s*$", re.I | re.M)
 _VOLUME = re.compile(r"(?<![\w/])(\d+(?:[.,]\d+)?)\s*(ml|litres?|liters?|l)\b", re.I)
-_BRAND = r"CAP|TFA|FA|FLV|FW|INW|LB|BV|VT|SSA|OOO|PUR|WF|WS|JF|RF"
+_BRAND = r"BLCK|CAP|TFA|FA|FLV|FW|INW|LB|BV|VT|SSA|OOO|PUR|WF|WS|JF|RF"
 
 
 @dataclass(frozen=True)
@@ -89,9 +89,15 @@ def _line(description: str, pack: str, count: int, total: Decimal) -> Line:
     if unit == "each" or re.search(r"\b(?:nicotine|nic)\b", product):
         return Line(full, count, size, unit, total)
 
+    brand, name = concentrate_name(title)
+    return Line(full, count, size, unit, total, brand, name)
+
+
+def concentrate_name(title: str, vendor: str = "") -> tuple[str, str]:
+    """Read an explicit maker marker, with the scraped vendor as a fallback."""
     prefix = re.match(rf"^({_BRAND})\s+(.+)$", title, re.I)
     suffix = re.fullmatch(rf"(.+?)\s*\(({_BRAND})\)\s*(SL|ES)?", title, re.I)
-    brand, name = "", ""
+    brand, name = vendor, title if vendor else ""
     if prefix:
         brand, name = prefix[1], prefix[2]
     elif suffix:
@@ -99,7 +105,7 @@ def _line(description: str, pack: str, count: int, total: Decimal) -> Line:
     name = re.sub(r"\s*\(flavou?r\)\s*$", "", name, flags=re.I)
     name = re.sub(r"\bconcentrate\b", "", name, flags=re.I)
     name = " ".join(name.replace("*", "").split())
-    return Line(full, count, size, unit, total, brand.upper(), name)
+    return brand.upper(), name
 
 
 def parse_blck_text(text: str) -> Document:
