@@ -79,6 +79,46 @@
   <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Revenue</div><div class="fw-semibold" style="color:#5ec8d8;">R{{ '%.0f'|format(overview.revenue) }}</div></div></div>
   <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Costs recorded</div><div class="fw-semibold">R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</div></div></div>
 </div>
+{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+{% if can_compare_suppliers %}
+<section class="pj-board p-3 p-md-4 mb-4" aria-labelledby="job-buying-summary">
+  <h2 class="h5" id="job-buying-summary">Buying at a glance</h2>
+  <div class="row g-3">
+    <div class="col-lg-5">
+      <h3 class="h6">Supplier quote coverage</h3>
+      {% if supplier_error %}
+        <p class="text-warning">{{ supplier_error }}</p>
+      {% elif supplier_plan %}
+        {% set basket = supplier_plan.best %}
+        {% if basket.lines %}
+        <p class="mb-1"><strong>R{{ '%.2f'|format(basket.total / 100) }}</strong>
+          · {{ 'Delivery unconfirmed' if basket.provisional else 'Includes confirmed delivery' }}</p>
+        {% endif %}
+        {% if basket.lines or basket.missing %}
+        <p class="mb-2">{{ basket.lines|length }} items covered · {{ basket.missing|length }} still to price</p>
+        {% else %}
+        <p class="mb-2">Nothing currently marked for purchase.</p>
+        {% endif %}
+      {% endif %}
+      <p class="text-secondary small mb-2">{{ supplier_documents.imported }} LAB documents imported · {{ supplier_documents.reviewed }} with reviewed prices</p>
+      <a class="link-warning" href="{{ url_for('supplier_prices.index', job_id=job.id, nicotine_kind=nicotine_kind) }}">Import or review quotes</a>
+      {% if nicotine_selection and nicotine_selection.mixed %}
+      <h3 class="h6 mt-3">Nicotine specifications</h3>
+      {% include "partials/lab_job_nicotine_requirements.html" %}
+      {% endif %}
+    </div>
+    <div class="col-lg-7">
+      <h3 class="h6">BLCK catalogue reference</h3>
+      {% if catalogue_prices %}
+      <p class="text-secondary small mb-1">Scraped prices for bottles and compatible nicotine, before delivery.</p>
+      {% include "partials/lab_job_catalogue_prices.html" %}
+      {% else %}
+      <p class="text-secondary">No matching bottle or nicotine prices in the scraped catalogue.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endif %}
 {% endif %}
 
 {% if tab == 'recipes' %}
@@ -364,6 +404,7 @@
 {% endif %}
 
 {% if tab == 'costs' and financials %}
+{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
 {% if can_compare_suppliers %}
 <section class="pj-board p-3 p-md-4 mb-4" style="max-width:720px;">
   <h2 class="h5">Supplier estimate for remaining ingredients and bottles</h2>

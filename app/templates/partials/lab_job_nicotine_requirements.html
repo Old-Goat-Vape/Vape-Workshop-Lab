@@ -1,0 +1,5 @@
+<ul class="mb-2">
+  {% for spec in nicotine_selection.specifications %}
+  <li>{{ '%g'|format(spec.quantity) }} ml for the full job · {{ spec.carrier }} · {{ '%g'|format(spec.strength) }} mg/ml</li>
+  {% endfor %}
+</ul>

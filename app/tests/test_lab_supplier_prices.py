@@ -258,6 +258,65 @@ class SupplierPriceTests(unittest.TestCase):
             link["href"] for link in page.select("a[href]")
         ])
 
+    def test_mixed_nicotine_keeps_each_catalogue_specification(self):
+        from services import job_supplier_prices
+
+        recipes = [
+            {
+                "target_bottle_size_ml": 30, "target_bottle_count": 2,
+                "mix_nicotine_carrier": "PG", "mix_nic_base_mg_ml": 100, "mix_target_nic_mg_ml": 3,
+                "test_nicotine_ml": 6,
+            },
+            {
+                "target_bottle_size_ml": 120, "target_bottle_count": 1,
+                "mix_nicotine_carrier": "VG", "mix_nic_base_mg_ml": 50, "mix_target_nic_mg_ml": 3,
+                "test_nicotine_ml": 12,
+            },
+        ]
+        stock = [{
+            "id": 7, "ingredient_type": "nicotine", "ingredient_id": None,
+            "display_name": "Nicotine (PG)", "still_to_buy_ml": 18,
+        }]
+        with patch("services.job_supplier_prices.production_job_service.job_recipe_mix_totals",
+                   side_effect=lambda recipe: {"nicotine_ml": recipe["test_nicotine_ml"]}):
+            needs, selection = job_supplier_prices.buying_needs(stock, recipes, None)
+        self.assertTrue(selection["mixed"])
+        self.assertIsNone(needs[0]["key"])
+        self.assertEqual(
+            [(need["key"], need["quantity"]) for need in selection["catalogue_needs"]],
+            [("nicotine:freebase:PG:100", 6), ("nicotine:salt:PG:100", 6),
+             ("nicotine:freebase:VG:50", 12), ("nicotine:salt:VG:50", 12)],
+        )
+
+    def test_full_job_quote_can_be_priced_before_any_purchase(self):
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE flavor_reference SET price_per_ml = 4 WHERE id = 101")
+            db.commit()
+            job_id = production_job_service.create_job(name="Quote first", created_by_user_id=2)
+            production_job_service.add_recipe_to_job(
+                job_id=job_id, recipe_id=1, recipe_version_id=1, target_bottle_size_ml=100,
+                target_bottle_count=2, mix_target_nic_mg_ml=0, mix_pg_ratio=30, mix_vg_ratio=70,
+                mix_nic_base_mg_ml=100, mix_nicotine_carrier="PG",
+            )
+            stock = production_job_service.list_job_inventory(job_id)
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, role="Old Goat", username="Old Goat")
+        url = f"/lab/production-jobs/{job_id}"
+        incomplete = self.client.get(url + "?tab=costs&markup=25")
+        self.assertEqual(incomplete.status_code, 200)
+        self.assertIn(b"Priced subtotal", incomplete.data)
+        self.assertNotIn(b"Client price with markup", incomplete.data)
+        rates = {f'rate_ingredient-{row["id"]}': "0.10" for row in stock if row["ingredient_type"] in {"pg", "vg"}}
+        result = self.client.get(url, query_string={"markup": "25", "extras": "10", **rates})
+        self.assertEqual(result.status_code, 200)
+        self.assertIn(b"Estimated job cost", result.data)
+        self.assertIn(b"Client price with markup", result.data)
+        self.assertIn(b"R87.00", result.data)
+        self.assertIn(b"R108.75", result.data)
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute("SELECT COUNT(*) FROM production_job_inventory_purchases").fetchone()[0], 0)
+
     def test_costing_and_job_ingredients_use_saved_offers(self):
         with flask_app.app_context():
             db = get_db()
@@ -296,6 +355,9 @@ class SupplierPriceTests(unittest.TestCase):
         overview = self.client.get(f"/lab/production-jobs/{job_id}")
         self.assertEqual(overview.status_code, 200)
         self.assertIn(b"?tab=ingredients#compare-suppliers", overview.data)
+        self.assertIn(b"Buying at a glance", overview.data)
+        self.assertIn(b"1 items covered", overview.data)
+        self.assertIn(b"R120.00", overview.data)
         job_costs = self.client.get(f"/lab/production-jobs/{job_id}?tab=costs")
         self.assertEqual(job_costs.status_code, 200)
         self.assertIn(b"Supplier estimate for remaining ingredients and bottles", job_costs.data)
