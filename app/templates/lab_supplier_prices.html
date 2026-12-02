@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Supplier Prices · Lab{% endblock %}
 {% block content %}
+{% if source_job %}
+<a class="link-warning" href="{{ url_for('production_jobs.detail', job_id=source_job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='compare-suppliers') }}">← {{ source_job.name }} buying plan</a>
+{% endif %}
 <h1 class="h3 mb-3">Supplier prices</h1>
 <p>Import a supplier document, then confirm the catalogue matches and prices you want the Lab to use.</p>
 
@@ -32,7 +35,7 @@
 <h2 class="h5">Imported documents</h2>
 <div class="list-group">
   {% for doc in documents %}
-  <a class="list-group-item list-group-item-action" href="{{ url_for('supplier_prices.review', document_id=doc.id) }}">
+  <a class="list-group-item list-group-item-action" href="{{ url_for('supplier_prices.review', document_id=doc.id, job_id=source_job.id if source_job else none, nicotine_kind=nicotine_kind) }}">
     <strong>{{ doc.channel }} {{ doc.kind }} {{ doc.reference }}</strong> · {{ doc.dated }} · R{{ doc.total }}
     <span class="d-block text-secondary">{{ doc.reviewed }} reviewed · {{ 'Shopping enabled' if doc.for_shopping else 'Shopping disabled' }}</span>
   </a>

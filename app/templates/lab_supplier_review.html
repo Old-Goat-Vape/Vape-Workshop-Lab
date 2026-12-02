@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Review Supplier Prices · Lab{% endblock %}
 {% block content %}
-<a class="link-warning" href="{{ url_for('supplier_prices.index') }}">← Supplier prices</a>
+<a class="link-warning" href="{{ url_for('supplier_prices.index', job_id=source_job.id if source_job else none, nicotine_kind=nicotine_kind) }}">← Supplier prices</a>
 <h1 class="h3 mt-2">{{ doc.channel }} {{ doc.kind }} {{ doc.reference }}</h1>
 <p>{{ doc.dated }} · Document total R{{ doc.total }}</p>
 <form method="post">
@@ -44,7 +44,11 @@
   </div></section>
 
   <h2 class="h5">Match items</h2>
-  <p>Review the exact product and pack. Tick each price you want the Lab to use.</p>
+  <p>Confirm exact suggestions in one go, then review any items that still need a match.</p>
+  {% if lines|selectattr('suggestion')|list or lines|selectattr('role')|list %}
+  <button type="button" id="confirm-exact-matches" class="btn btn-outline-warning mb-3" hidden>Confirm exact matches</button>
+  <span id="match-confirmation" class="ms-2" role="status"></span>
+  {% endif %}
   <div class="vstack gap-3 mb-4" id="match-lines" data-search-url="{{ url_for('supplier_prices.catalogue') }}">
   {% for line in lines %}
     {% set suggested_id, suggested_label = line.suggestion or ('', '') %}
@@ -52,7 +56,10 @@
       <h3 class="h6">{{ line.description }}</h3>
       <p>{{ line.quantity }} × {{ line.pack_size or 'unreadable' }} {{ line.unit }} · R{{ line.line_total }} as listed</p>
       {% if line.role %}
-        <p>Match: {{ line.role|upper }} base</p>
+        <p>Match: {{ line.role_label }}</p>
+        {% if line.reference_id and line.match_active %}
+        <input type="hidden" name="reference_{{ line.id }}" value="{{ line.reference_id }}">
+        {% endif %}
       {% else %}
         <label class="form-label" for="match-{{ line.id }}">Catalogue match</label>
         <select class="form-select mb-2" name="reference_{{ line.id }}" id="match-{{ line.id }}">
@@ -70,13 +77,13 @@
         </div>
       {% endif %}
       <label class="form-check">
-        <input class="form-check-input" type="checkbox" name="review_{{ line.id }}" value="1" {% if line.reviewed %}checked{% endif %} {% if not line.pack_size %}disabled{% endif %}>
+        <input class="form-check-input" type="checkbox" name="review_{{ line.id }}" value="1" {% if line.role or suggested_id %}data-exact-match="{{ suggested_id or line.role }}"{% endif %} {% if line.reviewed %}checked{% endif %} {% if not line.pack_size %}disabled{% endif %}>
         Confirm price and match
       </label>
     </div></section>
   {% endfor %}
   </div>
-  <button class="btn btn-warning">Save reviewed prices</button>
+  <button class="btn btn-warning">Save reviewed prices{% if source_job %} and return to {{ source_job.name }}{% endif %}</button>
 </form>
 <script src="{{ url_for('static', filename='lab-supplier-review.js') }}" defer></script>
 {% endblock %}

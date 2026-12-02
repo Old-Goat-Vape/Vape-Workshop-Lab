@@ -10,6 +10,7 @@ import re
 
 from config.catalogue_identity import canonical_item
 from db import get_db
+from services.supplier_product_identity import description_role, role_label
 from services.supplier_quote_parser import Document, money
 
 
@@ -75,25 +76,50 @@ def document_detail(document_id: int):
     db = get_db()
     doc = db.execute("SELECT * FROM lab_supplier_documents WHERE id = ?", (document_id,)).fetchone()
     lines = db.execute(
-        """SELECT o.*, trim(COALESCE(r.brand, '') || ' ' || COALESCE(r.name, '')) AS match_label
+        """SELECT o.*, r.active AS match_active, trim(COALESCE(r.brand, '') || ' ' || COALESCE(r.name, '')) AS match_label
            FROM lab_supplier_offers o LEFT JOIN flavor_reference r ON r.id = o.reference_id
            WHERE document_id = ? ORDER BY o.id""",
         (document_id,),
     ).fetchall()
-    return doc, [dict(line) for line in lines]
+    result = []
+    for row in lines:
+        line = dict(row)
+        role = line["role"] or description_role(line["description"], line["unit"], doc["channel"])
+        line["role"] = role
+        line["role_label"] = role_label(role) if role else ""
+        result.append(line)
+    return doc, result
 
 
-def suggest_matches(lines: list[dict]) -> None:
+def suggest_matches(doc, lines: list[dict]) -> None:
+    db = get_db()
+    previous = defaultdict(dict)
+    for row in db.execute(
+        """SELECT o.description, r.id, r.brand, r.name FROM lab_supplier_offers o
+           JOIN lab_supplier_documents d ON d.id = o.document_id
+           JOIN flavor_reference r ON r.id = o.reference_id AND r.active = 1
+           WHERE d.channel = ? AND d.id <> ? AND o.reviewed = 1""",
+        (doc["channel"], doc["id"]),
+    ):
+        previous[row["description"].casefold()][row["id"]] = row
+
     candidates = defaultdict(list)
-    for row in get_db().execute(
+    for row in db.execute(
         "SELECT id, brand, name FROM flavor_reference WHERE active = 1 AND category = 'Flavor'"
     ):
-        candidates[canonical_item(row["brand"], row["name"])[2]].append(row)
+        key = canonical_item(row["brand"], row["name"])[2]
+        if key:
+            candidates[key].append(row)
+
     for line in lines:
-        if not line["reference_id"] and line["brand"] and line["name"] and not line["reviewed"]:
-            matches = candidates[canonical_item(line["brand"], line["name"])[2]]
-            if len(matches) == 1:
-                match = matches[0]
+        if line["reviewed"] or line["role"]:
+            continue
+        prior = previous[line["description"].casefold()]
+        key = canonical_item(line["brand"], line["name"])[2]
+        matches = list(prior.values()) if prior else candidates[key]
+        if len(matches) == 1:
+            match = matches[0]
+            if line["reference_id"] in (None, match["id"]):
                 line["suggestion"] = (match["id"], f'{match["brand"]} {match["name"]}')
 
 
@@ -180,7 +206,9 @@ def offers_by_item(*, shopping=False) -> dict:
     ).fetchall()
     seen = set()
     for row in rows:
-        key = _identity(row["reference_id"] if row["reference_active"] else None, row["role"])
+        reference = row["reference_id"] if row["reference_active"] else None
+        role = row["role"] or description_role(row["description"], row["unit"], row["channel"])
+        key = _identity(reference, role)
         if not key:
             continue
         variant = (key, row["channel"], row["pack_size"], row["for_shopping"])
@@ -191,6 +219,8 @@ def offers_by_item(*, shopping=False) -> dict:
         offer["pack_size"] = Decimal(offer["pack_size"])
         offer["pack_price"] = Decimal(offer["line_total"]) * Decimal(offer["vat_factor"]) / offer["quantity"]
         result[key].append(offer)
+        if reference and role.startswith(("bottle:", "nicotine:")):
+            result[reference].append(offer)
     return result
 
 
@@ -209,10 +239,12 @@ def best_rate(offers: list[dict]) -> dict | None:
 def packaging_prices() -> dict:
     """Offer reviewed items as explicit picks for the existing packaging inputs."""
     options = {"bottleCost": [], "labelCost": []}
+    seen = set()
     for offers in offers_by_item().values():
         for offer in offers:
-            if offer["unit"] != "each":
+            if offer["unit"] != "each" or offer["id"] in seen:
                 continue
+            seen.add(offer["id"])
             description = offer["description"]
             for term, field in (("bottles?", "bottleCost"), ("labels?", "labelCost")):
                 if re.search(rf"\b{term}\b", description, re.I):
