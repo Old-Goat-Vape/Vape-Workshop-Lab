@@ -6,6 +6,8 @@ import os
 import tempfile
 import unittest
 
+from bs4 import BeautifulSoup
+
 from app import app as flask_app
 from db import get_db
 from migrations import run_startup_migrations
@@ -306,6 +308,55 @@ class ProductionJobsPhase1Tests(unittest.TestCase):
             self.assertAlmostEqual(overview["completed_ml"], 600.0)
             biscuit = next(x for x in pjs.list_job_inventory(job_id) if "Biscuit" in x["display_name"])
             self.assertAlmostEqual(biscuit["used_ml"], 48.0)
+
+    def test_job_list_puts_open_work_first_and_preserves_closed_jobs(self):
+        with flask_app.app_context():
+            active_id, _ = self._create_trinidad()
+            planning_id = pjs.create_job(name="New run", created_by_user_id=1)
+            complete_id = pjs.create_job(name="Delivered stock", created_by_user_id=1, status="complete")
+            cancelled_id = pjs.create_job(name="Cancelled run", created_by_user_id=1, status="cancelled")
+            pjs.update_job_status(job_id=active_id, status="in_production")
+
+        with self.client.session_transaction() as state:
+            state.update(user_id=1, role="Old Goat", username="Wynand")
+        response = self.client.get("/lab/production-jobs")
+        self.assertEqual(response.status_code, 200)
+        page = BeautifulSoup(response.get_data(as_text=True), "html.parser")
+        active = page.select_one('section[aria-labelledby="active-jobs"]')
+        self.assertIsNotNone(active.select_one(f'a[href="/lab/production-jobs/{active_id}"]'))
+        self.assertIsNotNone(active.select_one(f'a[href="/lab/production-jobs/{planning_id}"]'))
+        self.assertIn("In production", active.get_text())
+        self.assertIn("0 of 30 bottles", active.get_text())
+        self.assertIn("No bottle target yet", active.get_text())
+        closed = page.select_one("main details")
+        self.assertFalse(closed.has_attr("open"))
+        for job_id in (complete_id, cancelled_id):
+            link = f'a[href="/lab/production-jobs/{job_id}"]'
+            self.assertIsNone(active.select_one(link))
+            self.assertIsNotNone(closed.select_one(link))
+        self.assertIsNotNone(page.select_one('main a[href="/lab/production-jobs/new"]'))
+
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, role="member", username="Riku")
+        response = self.client.get("/lab/production-jobs")
+        self.assertEqual(response.status_code, 200)
+        page = BeautifulSoup(response.get_data(as_text=True), "html.parser")
+        self.assertIsNone(page.select_one('main a[href="/lab/production-jobs/new"]'))
+
+    def test_dashboard_costing_links_follow_owner_permissions(self):
+        with self.client.session_transaction() as state:
+            state.update(user_id=1, role="Old Goat", username="Wynand")
+        response = self.client.get("/lab")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'href="/recipes/cost-calculator"', response.data)
+        self.assertIn(b'href="/recipes/pricing"', response.data)
+
+        with self.client.session_transaction() as state:
+            state.update(user_id=1, role="Master", username="Wynand")
+        response = self.client.get("/lab")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'href="/recipes/cost-calculator"', response.data)
+        self.assertNotIn(b'href="/recipes/pricing"', response.data)
 
     def test_riku_permissions(self):
         with flask_app.app_context():
