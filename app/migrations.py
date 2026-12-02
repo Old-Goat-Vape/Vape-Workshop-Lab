@@ -885,6 +885,12 @@ def run_startup_migrations() -> dict:
 
     db.executescript(
         """
+        CREATE TABLE IF NOT EXISTS lab_retail_pricing (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            originals_cents INTEGER NOT NULL CHECK (originals_cents > 0),
+            coil_killer_cents INTEGER NOT NULL CHECK (coil_killer_cents > 0),
+            margin_bp INTEGER CHECK (margin_bp BETWEEN 0 AND 9999)
+        );
         CREATE TABLE IF NOT EXISTS lab_supplier_documents (
             id INTEGER PRIMARY KEY,
             fingerprint TEXT NOT NULL UNIQUE,

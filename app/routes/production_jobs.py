@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from flask import (
     Blueprint,
     abort,
@@ -16,7 +18,7 @@ from flask import (
 from models import recipes_repo
 from services import production_job_finance_service as finance
 from services import production_job_service as pjs
-from services import production_pay_service as pay, supplier_prices, job_supplier_prices, job_quote_estimate
+from services import production_pay_service as pay, supplier_prices, job_supplier_prices, job_quote_estimate, job_retail_pricing
 from services.recipe_cost_calculator_service import recipe_picker_rows
 from utils.auth import (
     can_access_private_costs,
@@ -133,6 +135,28 @@ def record_helper_payment():
     )
 
 
+@production_jobs_bp.route("/lab/production-jobs/retail-pricing", methods=["GET", "POST"])
+@login_required
+@production_jobs_required(min_level="manage")
+def retail_pricing():
+    if not can_access_private_costs(session.get("username"), _role()):
+        abort(403)
+    if "retail_pricing_token" not in session:
+        session["retail_pricing_token"] = secrets.token_urlsafe(32)
+    token = session["retail_pricing_token"]
+    if request.method == "POST":
+        if not secrets.compare_digest(token.encode(), request.form.get("token", "").encode()):
+            abort(403)
+        try:
+            job_retail_pricing.save_price_book(request.form)
+        except ValueError as exc:
+            flash(str(exc), "warning")
+        else:
+            flash("Retail pricing saved.", "success")
+            return redirect(url_for("production_jobs.retail_pricing"))
+    return render_template("production_jobs/retail_pricing.html", book=job_retail_pricing.price_book(), token=token)
+
+
 @production_jobs_bp.route("/lab/production-jobs/<int:job_id>")
 @login_required
 @production_jobs_required(min_level="view")
@@ -184,27 +208,52 @@ def detail(job_id: int):
             if choice:
                 purchase_prefill = next((line for line in choice["lines"] if line["need"]["row_id"] == row_id), None)
     quote_estimate = None
+    retail_options = None
     quote_error = None
+    quote_inputs = {}
+    quote_price_source = request.args.get("quote_price_source", "supplier")
     if can_compare_suppliers and tab in {"overview", "costs"}:
+        quote_inputs = {
+            key: value for key, value in request.args.items()
+            if value and (
+                key in {"quote_price_source", "markup", "extras", "labour_per_bottle", "discount", "target_margin"}
+                or key.startswith(("rate_", "retail_"))
+            )
+        }
+        if "target_margin" in request.args:
+            quote_inputs["target_margin"] = request.args["target_margin"]
         rates = {}
         try:
             markup = job_quote_estimate.quote_input(request.args.get("markup"), maximum=10000)
             extras = job_quote_estimate.quote_input(request.args.get("extras"), maximum=10000000)
+            labour_per_bottle = job_quote_estimate.quote_input(
+                request.args.get("labour_per_bottle"), maximum=1000000, field="labour cost per bottle",
+            )
             rates = {
                 key.removeprefix("rate_"): job_quote_estimate.quote_input(value, maximum=10000000)
                 for key, value in request.args.items() if key.startswith("rate_")
             }
         except ValueError as exc:
             quote_error = str(exc)
-            markup, extras = None, None
+            markup, extras, labour_per_bottle = None, None, None
         quote_estimate = job_quote_estimate.estimate_job(
             overview["job"], overview["recipes"], inventory, nicotine_kind=nicotine_kind,
-            markup=markup, extras=extras, rates=rates,
+            markup=markup, extras=extras, labour_per_bottle=labour_per_bottle, rates=rates,
+            use_supplier=quote_price_source != "catalogue",
         )
+        book = job_retail_pricing.price_book()
+        try:
+            retail_options = job_retail_pricing.price_options(overview["recipes"], quote_estimate, book, request.args)
+        except ValueError as exc:
+            quote_error = str(exc)
+            retail_options = job_retail_pricing.price_options(overview["recipes"], quote_estimate, book, {})
     return render_template(
         "production_jobs/detail.html",
+        retail_options=retail_options,
+        quote_inputs=quote_inputs,
         quote_estimate=quote_estimate,
         quote_error=quote_error,
+        quote_price_source=quote_price_source,
         can_compare_suppliers=can_compare_suppliers,
         supplier_plan=supplier_plan,
         catalogue_prices=catalogue_prices,

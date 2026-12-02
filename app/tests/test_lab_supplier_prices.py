@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from reportlab.pdfgen import canvas
 
 from db import get_db
-from services import production_job_service, supplier_prices
+from services import job_retail_pricing, production_job_service, supplier_prices
 from services.recipe_cost_calculator_service import resolve_ingredients_for_costing
 from services.supplier_quote_parser import parse_blck_pdf, parse_blck_text, parse_flavour_mill_email
 from tests import test_tvw_api as fixtures
@@ -288,13 +288,48 @@ class SupplierPriceTests(unittest.TestCase):
              ("nicotine:freebase:VG:50", 12), ("nicotine:salt:VG:50", 12)],
         )
 
+    def test_job_quote_uses_reviewed_rate_then_exact_scraped_variant(self):
+        from services import job_quote_estimate
+
+        quote = parse_flavour_mill_email(EMAIL, dated="2026-10-12")
+        self._review(quote, {"vat_mode": "included"})
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE flavor_reference SET brand='CAP', name='Cucumber', price_per_ml=4 WHERE id=101")
+            db.execute("INSERT INTO flavor_reference (id, brand, name, category, active) VALUES (102, 'CAP', 'Blueberry Extra SL', 'Flavor', 1)")
+            db.executemany(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, vendor, product_title, variant_title,
+                    pack_volume_ml, pack_price, price_per_ml, available, last_scraped)
+                   VALUES (?, ?, 'BLCK', ?, '10ml', 10, ?, ?, 1, '2026-10-07')""",
+                [
+                    ("101", "101", "Blueberry Extra Concentrate (CAP) SL", 22, 2.2),
+                    ("102", "102", "Blueberry Extra Concentrate (CAP)", 5, 0.5),
+                ],
+            )
+            db.commit()
+            rows = [
+                {"id": 1, "ingredient_id": 101, "ingredient_type": "flavor", "display_name": "CAP Cucumber", "required_ml": 6},
+                {"id": 2, "ingredient_id": 102, "ingredient_type": "flavor", "display_name": "CAP Blueberry Extra SL", "required_ml": 10},
+            ]
+            args = ({}, [{"target_bottle_count": 2, "target_bottle_size_ml": 30}], rows)
+            estimate = job_quote_estimate.estimate_job(*args)
+            self.assertEqual([entry["amount"] for entry in estimate["rows"][:2]], [1900, 2200])
+            self.assertIn("historical rate", estimate["rows"][0]["source"])
+            self.assertIn("BLCK catalogue", estimate["rows"][1]["source"])
+            bottle = next(entry for entry in estimate["rows"] if entry["key"] == "bottle-30")
+            self.assertEqual(bottle["amount"], 1700)
+            self.assertEqual(estimate["source_counts"]["supplier"], 2)
+            baseline = job_quote_estimate.estimate_job(*args, use_supplier=False)
+            self.assertEqual([entry["amount"] for entry in baseline["rows"][:2]], [2400, 2200])
+
     def test_full_job_quote_can_be_priced_before_any_purchase(self):
         with flask_app.app_context():
             db = get_db()
             db.execute("UPDATE flavor_reference SET price_per_ml = 4 WHERE id = 101")
             db.commit()
             job_id = production_job_service.create_job(name="Quote first", created_by_user_id=2)
-            production_job_service.add_recipe_to_job(
+            job_recipe_id = production_job_service.add_recipe_to_job(
                 job_id=job_id, recipe_id=1, recipe_version_id=1, target_bottle_size_ml=100,
                 target_bottle_count=2, mix_target_nic_mg_ml=0, mix_pg_ratio=30, mix_vg_ratio=70,
                 mix_nic_base_mg_ml=100, mix_nicotine_carrier="PG",
@@ -314,8 +349,73 @@ class SupplierPriceTests(unittest.TestCase):
         self.assertIn(b"Client price with markup", result.data)
         self.assertIn(b"R87.00", result.data)
         self.assertIn(b"R108.75", result.data)
+        comparison = self.client.get(url, query_string={
+            **rates, "tab": "costs", f"retail_{job_recipe_id}": "75", "extras": "10",
+            "labour_per_bottle": "5", "target_margin": "40", "discount": "20",
+        })
+        self.assertEqual(comparison.status_code, 200)
+        for label in (b"R97.00", b"R150.00", b"R120.00", b"R161.67", b"Review retail pricing",
+                      b"Discount falls below your target margin"):
+            self.assertIn(label, comparison.data)
+        page = BeautifulSoup(comparison.data, "html.parser")
+        overview_link = next(link["href"] for link in page.select(".pj-tab") if link.get_text(strip=True) == "Overview")
+        overview = self.client.get(overview_link)
+        self.assertIn(b"R161.67", overview.data)
         with flask_app.app_context():
             self.assertEqual(get_db().execute("SELECT COUNT(*) FROM production_job_inventory_purchases").fetchone()[0], 0)
+
+    def test_retail_margin_options_for_single_and_large_orders(self):
+        book = job_retail_pricing.DEFAULTS
+        product = {"id": 1, "recipe_name": "Original", "target_bottle_count": 1,
+                   "target_bottle_size_ml": 120, "mix_target_nic_mg_ml": 3}
+        estimate = {"rows": [True], "total": 9999, "missing": 0, "client_price": 12499}
+        single = job_retail_pricing.price_options([product], estimate, book, {"target_margin": "40", "discount": "10"})
+        self.assertEqual(single["retail"]["revenue"], 22000)
+        self.assertEqual(single["discounted"]["profit"], 9801)
+        self.assertEqual(single["floor"], 16665)
+        self.assertEqual(single["max_discount"], Decimal("24.25"))
+        self.assertTrue(single["meets_target"])
+        self.assertEqual(single["markup"]["revenue"], 12499)
+
+        batch = {**product, "target_bottle_count": 1000, "target_bottle_size_ml": 30, "mix_target_nic_mg_ml": 10}
+        large = job_retail_pricing.price_options([batch], {**estimate, "total": 8000001}, book,
+                                                {"target_margin": "40", "discount": "15"})
+        self.assertEqual(large["retail"]["revenue"], 15000000)
+        self.assertEqual(large["discounted"]["profit"], 4749999)
+        self.assertEqual(large["floor"], 13333335)
+        self.assertEqual(large["unit_floor"], 13334)
+        self.assertEqual(large["max_discount"], Decimal("11.11"))
+        self.assertFalse(large["meets_target"])
+
+        custom = {**product, "id": 2, "mix_target_nic_mg_ml": 4}
+        mixed = job_retail_pricing.price_options([batch, custom], estimate, book, {})
+        self.assertIsNone(mixed["retail"])
+        incomplete = job_retail_pricing.price_options(
+            [batch, custom], {**estimate, "missing": 1, "client_price": None}, book,
+            {"retail_2": "225", "target_margin": "40", "discount": "10"},
+        )
+        self.assertEqual(incomplete["retail"]["revenue"], 15022500)
+        self.assertIsNone(incomplete["discounted"]["profit"])
+        self.assertIsNone(incomplete["floor"])
+
+    def test_retail_pricing_settings_save_defaults(self):
+        url = "/lab/production-jobs/retail-pricing"
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, role="Old Goat", username="Old Goat")
+        response = self.client.get(url)
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(page.select_one("#originals-price")["value"], "220.00")
+        self.assertEqual(page.select_one("#coil-killer-price")["value"], "150.00")
+        fields = {"originals": "230", "coil_killer": "155", "target_margin": "42.5"}
+        self.assertEqual(self.client.post(url, data=fields).status_code, 403)
+        fields["token"] = page.select_one("input[name=token]")["value"]
+        saved = self.client.post(url, data=fields, follow_redirects=True)
+        page = BeautifulSoup(saved.data, "html.parser")
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(page.select_one("#originals-price")["value"], "230.00")
+        self.assertEqual(page.select_one("#coil-killer-price")["value"], "155.00")
+        self.assertEqual(page.select_one("#book-margin")["value"], "42.50")
 
     def test_costing_and_job_ingredients_use_saved_offers(self):
         with flask_app.app_context():

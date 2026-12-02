@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Retail Pricing · Lab{% endblock %}
+{% block content %}
+<a class="link-warning" href="{{ url_for('production_jobs.index') }}">← Production jobs</a>
+<h1 class="h3 mt-2">Retail pricing</h1>
+<p>These prices apply to new estimates. You can enter a different retail price for an item on a job.</p>
+<form class="card" method="post" style="max-width:40rem">
+  <div class="card-body vstack gap-3">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div>
+      <label class="form-label" for="originals-price">Old Goat Originals · 120 ml · 3 mg/ml (R)</label>
+      <input class="form-control" id="originals-price" name="originals" type="number" min="0.01" step="0.01" value="{{ '%.2f'|format(book.originals_cents / 100) }}" required>
+    </div>
+    <div>
+      <label class="form-label" for="coil-killer-price">Coil Killer · 30 ml · 10 mg/ml (R)</label>
+      <input class="form-control" id="coil-killer-price" name="coil_killer" type="number" min="0.01" step="0.01" value="{{ '%.2f'|format(book.coil_killer_cents / 100) }}" required>
+    </div>
+    <div>
+      <label class="form-label" for="book-margin">Default target gross margin (%)</label>
+      <input class="form-control" id="book-margin" name="target_margin" type="number" min="0" max="99.99" step="0.01" value="{{ '%.2f'|format(book.margin_bp / 100) if book.margin_bp is not none else '' }}">
+      <div class="form-text">Used to flag retail prices for review and calculate room for a discount.</div>
+    </div>
+    <div><button class="btn btn-warning">Save retail pricing</button></div>
+  </div>
+</form>
+{% endblock %}

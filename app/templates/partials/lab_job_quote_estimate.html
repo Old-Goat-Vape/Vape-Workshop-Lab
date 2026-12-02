@@ -1,7 +1,7 @@
 <section class="pj-board p-3 p-md-4 mb-4" id="job-quote-estimate">
   <h2 class="h5 mb-2">Job quote estimate</h2>
   {% if quote_estimate.rows %}
-  <p class="text-secondary">Catalogue cost for the full job, including ingredients and packaging. Add labour, delivery and other costs that apply to this quote.</p>
+  <p class="text-secondary">Full job estimate before purchases. Add labour, delivery and any other costs that apply.</p>
   <div class="row g-3 mb-3">
     <div class="col-sm">
       <span class="small text-secondary">{{ 'Priced subtotal' if quote_estimate.missing else 'Estimated job cost' }}</span>
@@ -16,25 +16,115 @@
       <div class="fw-bold fs-4">R{{ '%.2f'|format(quote_estimate.client_price / 100) }}</div></div>
     {% endif %}
   </div>
+  <p class="small text-secondary mb-2">
+    {{ quote_estimate.source_counts.get('supplier', 0) }} supplier ·
+    {{ quote_estimate.source_counts.get('catalogue', 0) }} catalogue ·
+    {{ quote_estimate.source_counts.get('entered', 0) }} entered ·
+    {{ quote_estimate.source_counts.get('allowance', 0) }} default allowances
+  </p>
   {% if quote_estimate.missing %}
-  <p class="text-warning">{{ quote_estimate.missing }} line(s) still need a price. Enter the missing unit rates below to calculate a complete estimate.</p>
+  <p class="text-warning mb-2"><strong>{{ quote_estimate.missing }} {{ 'line needs' if quote_estimate.missing == 1 else 'lines need' }} a rate</strong> before the draft price can be calculated.</p>
   {% endif %}
   {% if quote_error %}<p role="alert" class="text-warning">{{ quote_error }}</p>{% endif %}
+  {% if retail_options.bottles %}
+  <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+    <h3 class="h6 mb-0">Pricing options · {{ '{:,}'.format(retail_options.bottles) }} {{ 'bottle' if retail_options.bottles == 1 else 'bottles' }}</h3>
+    <a class="link-warning" href="{{ url_for('production_jobs.retail_pricing') }}">Retail pricing settings</a>
+  </div>
+  {% if retail_options.missing_retail %}
+  <p class="text-warning">Enter a retail price for {{ retail_options.missing_retail }} {{ 'product' if retail_options.missing_retail == 1 else 'products' }} below to compare the full order.</p>
+  {% endif %}
+  {% if retail_options.retail or retail_options.markup %}
+  <div class="table-responsive mb-3"><table class="table table-dark table-sm mb-0">
+    <thead><tr><th>Option</th><th class="text-end">Order price</th><th class="text-end">Avg. per bottle</th><th class="text-end">Gross profit</th><th class="text-end">Gross margin</th></tr></thead>
+    <tbody>
+      {% for label, scenario in [('Full retail', retail_options.retail), ('Bulk discount', retail_options.discounted), ('Cost plus markup', retail_options.markup)] %}
+      {% if scenario %}
+      <tr>
+        <th scope="row">{{ label }}</th>
+        <td class="text-end">R{{ '%.2f'|format(scenario.revenue / 100) }}</td>
+        <td class="text-end">R{{ '%.2f'|format(scenario.revenue / 100 / retail_options.bottles) }}</td>
+        <td class="text-end">{{ 'R%.2f'|format(scenario.profit / 100) if scenario.profit is not none else 'Cost needed' }}</td>
+        <td class="text-end">{{ '%.2f%%'|format(scenario.margin) if scenario.margin is not none else '—' }}</td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+  {% if retail_options.break_even is not none %}
+  <dl class="row g-2 mb-3">
+    <div class="col-sm"><dt>Break-even</dt><dd class="mb-0">R{{ '%.2f'|format(retail_options.break_even / 100) }}</dd></div>
+    {% if retail_options.floor is not none %}
+    <div class="col-sm"><dt>Minimum at {{ '%g'|format(retail_options.target_bp / 100) }}% margin</dt>
+      <dd class="mb-0">R{{ '%.2f'|format(retail_options.floor / 100) }}{% if retail_options.unit_floor is not none and retail_options.bottles > 1 %} · R{{ '%.2f'|format(retail_options.unit_floor / 100) }} per bottle{% endif %}</dd></div>
+    <div class="col-sm"><dt>Maximum discount at target</dt>
+      <dd class="mb-0">{{ '%.2f%%'|format(retail_options.max_discount) if retail_options.max_discount is not none else 'No room at current retail' if retail_options.shortfall else 'Retail price needed' }}</dd></div>
+    {% endif %}
+  </dl>
+  {% if retail_options.shortfall %}
+  <p class="text-warning mb-2"><strong>Review retail pricing.</strong> At this job’s estimated cost, full retail needs R{{ '%.2f'|format(retail_options.shortfall / 100) }} more to reach your target margin.</p>
+  {% elif retail_options.retail and retail_options.retail.profit < 0 %}
+  <p class="text-warning mb-2"><strong>Review retail pricing.</strong> Full retail is below this job’s estimated cost.</p>
+  {% endif %}
+  {% if retail_options.discounted and retail_options.discounted.profit < 0 %}
+  <p class="text-warning mb-2"><strong>Discount is below break-even.</strong></p>
+  {% elif retail_options.meets_target is sameas false %}
+  <p class="text-warning mb-2"><strong>Discount falls below your target margin.</strong></p>
+  {% endif %}
+  {% if retail_options.target_bp is none %}
+  <p class="small text-secondary mb-2">Set a target margin to see how much you can discount and when to review retail prices.</p>
+  {% endif %}
+  {% endif %}
+  {% endif %}
   <form id="quote-estimate-form" method="get" action="{{ url_for('production_jobs.detail', job_id=job.id, _anchor='job-quote-estimate') }}" class="d-flex flex-wrap gap-2 align-items-end mb-3">
     <input type="hidden" name="tab" value="{{ tab }}">
     {% if nicotine_kind %}<input type="hidden" name="nicotine_kind" value="{{ nicotine_kind }}">{% endif %}
-    <div><label class="form-label" for="quote-extras">Labour, delivery and other costs (R)</label>
+    <div><label class="form-label" for="quote-price-source">Price basis</label>
+      <select id="quote-price-source" class="form-select" name="quote_price_source">
+        <option value="supplier" {% if quote_price_source != 'catalogue' %}selected{% endif %}>Supplier prices + catalogue fallback</option>
+        <option value="catalogue" {% if quote_price_source == 'catalogue' %}selected{% endif %}>Catalogue baseline</option>
+      </select></div>
+    <div><label class="form-label" for="quote-labour">Labour per bottle (R)</label>
+      <input class="form-control" id="quote-labour" name="labour_per_bottle" type="number" min="0" max="1000000" step="0.01" value="{{ request.args.get('labour_per_bottle', '') }}"></div>
+    <div><label class="form-label" for="quote-extras">Delivery and other fixed costs (R)</label>
       <input class="form-control" id="quote-extras" name="extras" type="number" min="0" max="10000000" step="0.01" value="{{ request.args.get('extras', '') }}"></div>
+    <div><label class="form-label" for="quote-discount">Discount from retail (%)</label>
+      <input class="form-control" id="quote-discount" name="discount" type="number" min="0" max="100" step="0.01" value="{{ request.args.get('discount', '') }}"></div>
+    <div><label class="form-label" for="quote-margin">Target gross margin (%)</label>
+      <input class="form-control" id="quote-margin" name="target_margin" type="number" min="0" max="99.99" step="0.01" value="{{ request.args.get('target_margin', '%.2f'|format(retail_options.target_bp / 100) if retail_options.target_bp is not none else '') }}"></div>
     <div><label class="form-label" for="quote-markup">Markup (%)</label>
       <input class="form-control" id="quote-markup" name="markup" type="number" min="0" max="10000" step="0.01" value="{{ request.args.get('markup', '') }}"></div>
-    <button class="btn btn-outline-warning" type="submit">Calculate quote price</button>
+    <button class="btn btn-outline-warning" type="submit">Compare prices</button>
   </form>
-  <details {% if tab == 'costs' or quote_estimate.missing or request.args.get('markup') %}open{% endif %}>
+  {% if retail_options.lines %}
+  <details class="mb-3" {% if retail_options.missing_retail %}open{% endif %}>
+    <summary class="fw-semibold">Retail prices by product</summary>
+    <p class="small text-secondary mt-2 mb-2">Enter the full price per bottle for custom products or extras. Menu extras are R5 for extra ice, R5 for +1 mg/ml on Originals and R5 for +5 mg/ml on Coil Killer.</p>
+    <div class="table-responsive"><table class="table table-dark table-sm mb-0">
+      <thead><tr><th>Product</th><th>Bottles</th><th>Current price</th><th>Price override per bottle (R)</th></tr></thead>
+      <tbody>
+        {% for line in retail_options.lines %}
+        <tr>
+          <th scope="row">{{ line.name }}<div class="small fw-normal">{{ '%g'|format(line.size) }} ml · {{ '%g'|format(line.strength) }} mg/ml</div></th>
+          <td>{{ line.count }}</td>
+          <td>{% if line.unit is not none %}R{{ '%.2f'|format(line.unit / 100) }} · {{ 'Entered for this job' if line.custom else line.range }}{% else %}Price needed{% endif %}</td>
+          <td><label class="visually-hidden" for="retail-{{ line.id }}">Retail price per bottle for {{ line.name }}</label>
+            <input class="form-control form-control-sm" id="retail-{{ line.id }}" form="quote-estimate-form"
+                   name="retail_{{ line.id }}" type="number" min="0.01" max="1000000" step="0.01"
+                   value="{{ request.args.get('retail_' ~ line.id, '') }}"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </details>
+  {% endif %}
+  <details {% if tab == 'costs' or quote_estimate.missing %}open{% endif %}>
     <summary class="fw-semibold">Cost breakdown</summary>
     <div class="table-responsive"><table class="table table-dark table-sm mt-2 mb-0">
       <thead><tr><th>Item</th><th>Required</th><th>Price source</th><th class="text-end">Cost</th></tr></thead>
       <tbody>
-        {% for line in quote_estimate.rows %}
+        {% for line in quote_estimate.rows|sort(attribute="editable", reverse=true) %}
         <tr>
           <th scope="row">{{ line.label }}</th>
           <td>{{ '%g'|format(line.quantity) }} {{ line.unit }}</td>
@@ -48,7 +138,7 @@
             {{ line.source }} · R{{ '%.4f'|format(line.rate) }}/{{ line.unit }}
             {% endif %}
           </td>
-          <td class="text-end">{{ 'R%.2f'|format(line.amount / 100) if line.amount is not none else '—' }}</td>
+          <td class="text-end">{{ 'R%.2f'|format(line.amount / 100) if line.amount is not none else 'Price needed' }}</td>
         </tr>
         {% endfor %}
       </tbody>
