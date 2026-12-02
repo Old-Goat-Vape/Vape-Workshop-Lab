@@ -168,16 +168,27 @@ def detail(job_id: int):
         overview = pjs.job_overview(job_id)
     except ValueError:
         abort(404)
+    can_manage = can_manage_production_jobs(_role(), _uid())
+    can_compare_suppliers = can_manage and can_access_private_costs(session.get("username"), _role())
+    if tab == "costs" and not can_compare_suppliers:
+        return redirect(url_for("production_jobs.detail", job_id=job_id))
     batches = pjs.list_job_batches(job_id) if tab in ("production", "overview", "pay") else []
     inventory = pjs.list_job_inventory(job_id) if tab in ("ingredients", "costs") else []
-    purchases = finance.list_purchase_transactions(job_id) if tab == "ingredients" else []
-    financials = finance.job_financial_summary(job_id) if tab in ("costs", "overview", "pay") else None
+    purchases = finance.list_purchase_transactions(job_id) if tab == "ingredients" and can_compare_suppliers else []
+    financials = finance.job_financial_summary(job_id) if tab in ("costs", "overview") and can_compare_suppliers else None
     pay_sum = pay.job_production_pay_summary(job_id) if tab in ("pay", "overview") else None
-    can_manage = can_manage_production_jobs(_role(), _uid())
     picker = recipe_picker_rows(session_user_id=_uid()) if tab == "recipes" and can_manage else []
-    can_compare_suppliers = can_manage and can_access_private_costs(
-        session.get("username"), _role()
-    )
+    quote_actions = None
+    if tab == "overview" and overview["job"]["job_type"] == "customer_order" and can_manage:
+        if "job_order_token" not in session:
+            session["job_order_token"] = secrets.token_urlsafe(32)
+        quote_actions = {
+            "token": session["job_order_token"],
+            "ready_to_sell": bool(overview["recipes"]) and all(
+                row["remaining_bottles"] < 0.000001 and not row["in_progress_ml"]
+                for row in overview["recipes"]
+            ),
+        }
     supplier_plan = None
     supplier_error = None
     purchase_prefill = None
@@ -216,7 +227,7 @@ def detail(job_id: int):
         quote_inputs = {
             key: value for key, value in request.args.items()
             if value and (
-                key in {"quote_price_source", "markup", "extras", "labour_per_bottle", "discount", "target_margin"}
+                key in {"quote_price_source", "quote_total", "markup", "extras", "labour_per_bottle", "discount", "target_margin"}
                 or key.startswith(("rate_", "retail_"))
             )
         }
@@ -242,13 +253,26 @@ def detail(job_id: int):
             use_supplier=quote_price_source != "catalogue",
         )
         book = job_retail_pricing.price_book()
+        pricing_fields = request.args
+        saved_quote = overview["job"]["quoted_amount_cents"]
+        if saved_quote is not None and not any(request.args.get(key) for key in ("quote_total", "markup", "discount")):
+            pricing_fields = {**request.args, "quote_total": f"{saved_quote / 100:.2f}"}
         try:
-            retail_options = job_retail_pricing.price_options(overview["recipes"], quote_estimate, book, request.args)
+            retail_options = job_retail_pricing.price_options(overview["recipes"], quote_estimate, book, pricing_fields)
         except ValueError as exc:
             quote_error = str(exc)
             retail_options = job_retail_pricing.price_options(overview["recipes"], quote_estimate, book, {})
+    if quote_actions and overview["recipes"]:
+        amount = overview["job"]["quoted_amount_cents"]
+        if retail_options and retail_options["headline"] and not quote_error:
+            amount = retail_options["headline"]["revenue"]
+        elif amount is None:
+            menu = job_retail_pricing.price_options(overview["recipes"], None, job_retail_pricing.price_book(), {})["retail"]
+            amount = menu["revenue"] if menu else None
+        quote_actions["suggested_cents"] = amount
     return render_template(
         "production_jobs/detail.html",
+        quote_actions=quote_actions,
         retail_options=retail_options,
         quote_inputs=quote_inputs,
         quote_estimate=quote_estimate,
@@ -277,6 +301,35 @@ def detail(job_id: int):
         can_produce=can_produce_on_production_jobs(_role(), _uid()),
         job_statuses=pjs.JOB_STATUSES,
     )
+
+
+@production_jobs_bp.post("/lab/production-jobs/<int:job_id>/order")
+@login_required
+@production_jobs_required(min_level="manage")
+def save_order_action(job_id: int):
+    job = pjs.get_job(job_id)
+    if not job or job["job_type"] != "customer_order":
+        abort(404)
+    token = session.get("job_order_token")
+    if not token or not secrets.compare_digest(token.encode(), request.form.get("token", "").encode()):
+        abort(403)
+    action = request.form.get("action")
+    if action not in {"quote", "sale"}:
+        abort(400)
+    try:
+        amount = job_quote_estimate.quote_input(request.form.get("amount"), maximum=1000000000, field="order price")
+        if amount is None:
+            raise ValueError("Enter the total selling price.")
+        amount_cents = supplier_prices.cents(amount)
+        if action == "quote":
+            finance.save_customer_quote(job_id, amount_cents)
+            flash("Customer quote saved.", "success")
+        else:
+            finance.record_quoted_sale(job_id, amount_cents)
+            flash("Sale recorded at the saved quote price.", "success")
+    except ValueError as exc:
+        flash(str(exc), "warning")
+    return redirect(url_for("production_jobs.detail", job_id=job_id, _anchor="customer-order"))
 
 
 @production_jobs_bp.route("/lab/production-jobs/<int:job_id>/status", methods=["POST"])

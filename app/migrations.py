@@ -1148,6 +1148,7 @@ def run_startup_migrations() -> dict:
         ("production_jobs", "revenue_mode", "TEXT NOT NULL DEFAULT 'none'"),
         ("production_jobs", "revenue_amount", "REAL NOT NULL DEFAULT 0"),
         ("production_jobs", "revenue_note", "TEXT"),
+        ("production_jobs", "quoted_amount_cents", "INTEGER"),
         ("production_jobs", "bottle_cost_override", "REAL"),
         ("production_jobs", "label_cost_override", "REAL"),
         ("production_jobs", "referral_label", "TEXT"),

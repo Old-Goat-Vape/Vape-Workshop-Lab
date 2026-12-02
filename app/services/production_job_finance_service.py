@@ -37,6 +37,40 @@ def update_job_revenue(
     db.commit()
 
 
+def save_customer_quote(job_id: int, amount_cents: int) -> None:
+    db = get_db()
+    with db:
+        result = db.execute(
+            """UPDATE production_jobs SET quoted_amount_cents = ?, updated_at = datetime('now')
+               WHERE id = ? AND status NOT IN ('cancelled', 'complete') AND revenue_mode != 'actual'
+                 AND EXISTS (SELECT 1 FROM production_job_recipes WHERE production_job_id = ?)""",
+            (amount_cents, job_id, job_id),
+        )
+        if not result.rowcount:
+            raise ValueError("Add bottles to an open job before saving a quote.")
+
+
+def record_quoted_sale(job_id: int, expected_cents: int) -> None:
+    db = get_db()
+    with db:
+        result = db.execute(
+            """UPDATE production_jobs
+               SET revenue_mode = 'actual', revenue_amount = quoted_amount_cents / 100.0,
+                   revenue_note = 'Recorded from saved job quote', status = 'complete',
+                   completed_at = COALESCE(completed_at, datetime('now')), updated_at = datetime('now')
+               WHERE id = ? AND status != 'cancelled' AND revenue_mode != 'actual'
+                 AND quoted_amount_cents = ?
+                 AND EXISTS (SELECT 1 FROM production_job_recipes WHERE production_job_id = ?)
+                 AND NOT EXISTS (
+                     SELECT 1 FROM production_job_recipes WHERE production_job_id = ?
+                       AND (completed_bottles + 0.000001 < target_bottle_count OR in_progress_ml > 0)
+                 )""",
+            (job_id, expected_cents, job_id, job_id),
+        )
+        if not result.rowcount:
+            raise ValueError("The quote changed, the sale is already recorded, or bottles still need to be finished.")
+
+
 def update_job_packaging_overrides(
     *,
     job_id: int,

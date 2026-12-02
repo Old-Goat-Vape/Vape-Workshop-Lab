@@ -49,7 +49,8 @@ def _scenario(revenue, cost):
 
 def price_options(recipes, estimate, book, fields):
     """Use the job's bottle counts and cost basis without changing any selling prices."""
-    cost = estimate["total"] if estimate["rows"] and not estimate["missing"] else None
+    cost = estimate["total"] if estimate and estimate["rows"] and not estimate["missing"] else None
+    quote_total = quote_input(fields.get("quote_total"), maximum=1000000000, field="total selling price")
     discount = quote_input(fields.get("discount"), maximum=100, field="discount percentage")
     target_bp = margin_input(fields.get("target_margin")) if "target_margin" in fields else book["margin_bp"]
     product_lines = []
@@ -97,9 +98,22 @@ def price_options(recipes, estimate, book, fields):
             meets_target = discounted["revenue"] > 0 and discounted["revenue"] >= floor
 
     unit_floor = (floor + bottles - 1) // bottles if floor is not None and len(product_lines) == 1 and bottles else None
+    markup = _scenario(estimate["client_price"], cost) if estimate and estimate["client_price"] is not None else None
+    entered = _scenario(cents(quote_total), cost) if quote_total is not None else None
+    target_price = _scenario(floor, cost) if floor is not None else None
+    basis, headline = next(
+        ((label, option) for label, option in (
+            ("Your price", entered),
+            ("Discounted retail", discounted),
+            ("Cost plus markup", markup),
+            ("Menu prices", retail),
+            ("Price at your target margin", target_price),
+        ) if option is not None),
+        (None, None),
+    )
     return {
         "lines": product_lines, "bottles": bottles, "missing_retail": missing_retail, "retail": retail,
         "discounted": discounted, "target_bp": target_bp, "floor": floor, "max_discount": max_discount,
         "shortfall": shortfall, "meets_target": meets_target, "break_even": break_even, "unit_floor": unit_floor,
-        "markup": _scenario(estimate["client_price"], cost) if estimate["client_price"] is not None else None,
+        "markup": markup, "headline": headline, "headline_basis": basis,
     }
