@@ -57,7 +57,7 @@
     {% if session.get('role') in ['Old Goat', 'Master'] %}
     <a class="btn btn-outline-light" href="{{ url_for('master_admin.production_home') }}">Bulk batches &amp; bottling</a>
     {% endif %}
-    {% if (session.get('username') or '')|lower == 'old goat' %}
+    {% if can_access_private_costs %}
     <a class="btn btn-outline-light" href="{{ url_for('recipes.cost_calculator') }}">Recipe cost calculator</a>
     <a class="btn btn-outline-light" href="{{ url_for('recipes.pricing_sheet') }}">Price list worksheet</a>
     {% endif %}

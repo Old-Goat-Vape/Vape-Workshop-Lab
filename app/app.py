@@ -38,6 +38,7 @@ from routes.auth import auth_bp
 from utils.auth import (
     ROLE_HIERARCHY,
     can_access_lab_bridge,
+    can_access_private_costs,
     can_access_production_jobs,
     can_access_tvw_admin,
     login_required,
@@ -310,38 +311,10 @@ def dashboard_index():
     if not can_access_lab_bridge(session.get("role")):
         flash("Lab access is restricted to admin-level users.", "warning")
         return redirect(url_for("tvw_community.community_feed"))
-    db = get_db()
-    try:
-        # Aggregated Stats for the Lab Overview
-        total_items = db.execute("SELECT COUNT(*) FROM flavor_reference WHERE active = 1").fetchone()[0]
-
-        # Source-of-truth low stock count from shopping/low-stock service logic.
-        default_thresholds = {"Flavor": 10.0, "Base": 100.0, "Nicotine": 50.0, "Hardware": 1.0}
-        low_stock_items = []
-        if bool(app.config.get("TVW_ENABLE_LAB_MODULES")) and master_admin_svc is not None:
-            low_stock_items = master_admin_svc.render_shopping_list(
-                thresholds=default_thresholds,
-                default_threshold_ml=float(default_thresholds["Flavor"]),
-            )
-        low_stock = len(low_stock_items)
-        print(f"[dashboard] low_stock_count={low_stock}")
-        
-        daily_vol = db.execute("""
-            SELECT SUM(total_volume_actual) 
-            FROM mix_history 
-            WHERE date(created_at) = date('now')
-        """).fetchone()[0] or 0
-        
-    except Exception as e:
-        print(f"❌ Dashboard Stats Error: {e}")
-        total_items = low_stock = daily_vol = 0
-
-    stats = {
-        'total_items': total_items,
-        'low_stock_count': low_stock,
-        'recent_mixes': daily_vol
-    }
-    return render_template("dashboard.html", stats=stats)
+    return render_template(
+        "dashboard.html",
+        can_access_private_costs=can_access_private_costs(session.get("username"), session.get("role")),
+    )
 
 # -----------------------------
 # BLUEPRINT REGISTRATION
