@@ -36,3 +36,20 @@ matchLines.addEventListener("change", (event) => {
     event.target.closest(".card-body").querySelector("input[type=checkbox]").checked = false;
   }
 });
+
+const confirmExact = document.getElementById("confirm-exact-matches");
+if (confirmExact) {
+  confirmExact.hidden = false;
+  confirmExact.addEventListener("click", () => {
+    let confirmed = 0;
+    for (const checkbox of matchLines.querySelectorAll("[data-exact-match]:not(:disabled):not(:checked)")) {
+      const select = checkbox.closest(".card-body").querySelector("select");
+      if (select && select.value !== checkbox.dataset.exactMatch) continue;
+      checkbox.checked = true;
+      confirmed += 1;
+    }
+    document.getElementById("match-confirmation").textContent = confirmed
+      ? `${confirmed} exact match(es) selected. Save to apply.`
+      : "No additional exact matches selected.";
+  });
+}

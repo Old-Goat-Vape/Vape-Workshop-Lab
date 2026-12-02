@@ -168,6 +168,96 @@ class SupplierPriceTests(unittest.TestCase):
         with flask_app.app_context():
             self.assertEqual(get_db().execute("SELECT COUNT(*) FROM lab_supplier_offers").fetchone()[0], 3)
 
+    def test_review_reuses_confirmed_match_and_returns_to_source_job(self):
+        invoice = parse_blck_text(B2B)
+        self._review(invoice, {})
+        with flask_app.app_context():
+            job_id = production_job_service.create_job(name="Test run", created_by_user_id=2)
+            doc_id = supplier_prices.save_document(replace(invoice, reference="BB002"), 2)
+            doc, lines = supplier_prices.document_detail(doc_id)
+            supplier_prices.suggest_matches(doc, lines)
+            self.assertEqual(lines[0]["suggestion"], (101, "Test Vanilla"))
+            self.assertFalse(lines[0]["reviewed"])
+
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, role="Old Goat", username="Old Goat")
+        listing = self.client.get(f"/lab/supplier-prices?job_id={job_id}")
+        self.assertIn(f"/lab/supplier-prices/{doc_id}?job_id={job_id}".encode(), listing.data)
+        path = f"/lab/supplier-prices/{doc_id}?job_id={job_id}"
+        page = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertIsNotNone(page.select_one('[data-exact-match="101"]'))
+        token = page.select_one('input[name="token"]')["value"]
+        saved = self.client.post(path, data={"token": token})
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(saved.location, f"/lab/production-jobs/{job_id}?tab=ingredients#compare-suppliers")
+
+    def test_job_bottles_and_nicotine_match_quote_and_scraper_separately(self):
+        from services import job_supplier_prices
+
+        invoice = parse_blck_text(B2B.replace(
+            "Subtotal     R 520,00",
+            "Chubby Gorilla Bottles (Black) - 30ml    x 20    R 5,00    R 100,00\nSubtotal     R 620,00",
+        ).replace("R 78,00", "R 93,00").replace("R 628,00", "R 743,00"))
+        self._review(invoice, {"delivery": "30", "for_shopping": "1"})
+        with flask_app.app_context():
+            db = get_db()
+            db.executemany(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, product_title, variant_title, pack_volume_ml,
+                    nicotine_strength_mg_ml, carrier, nicotine_type, pack_price, last_scraped)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-10-12')""",
+                [
+                    ("10", "10", "Chubby Gorilla Bottles", "30ml / Pack of 10", 30, None, None, None, 70),
+                    ("11", "11", "AuNic Freebase Nicotine", "250 ml", 250, 100, "PG", "freebase", 150),
+                    ("12", "12", "Test Nicotine Salt", "250 ml", 250, 100, "VG", "salt", 1),
+                ],
+            )
+            db.commit()
+            recipes = [{
+                "target_bottle_size_ml": 30, "target_bottle_count": 20, "completed_bottles": 5,
+                "mix_nicotine_carrier": "PG", "mix_nic_base_mg_ml": 100, "mix_target_nic_mg_ml": 3,
+            }]
+            inventory = [{
+                "id": 1, "ingredient_type": "nicotine", "ingredient_id": None,
+                "display_name": "Nicotine (PG)", "still_to_buy_ml": 100,
+            }]
+            needs, selection = job_supplier_prices.buying_needs(inventory, recipes, None)
+            self.assertEqual(selection["spec"], ("PG", Decimal(100)))
+            self.assertIsNone(needs[0]["key"])
+            needs, _ = job_supplier_prices.buying_needs(inventory, recipes, "freebase")
+            plan = supplier_prices.shopping_plan(needs, supplier_prices.offers_by_item(shopping=True))
+            self.assertEqual(plan["best"]["missing"], [])
+            self.assertEqual(plan["best"]["total"], 23125)
+            self.assertEqual(plan["best"]["lines"][1]["need"]["unit"], "each")
+            self.assertEqual(plan["best"]["lines"][1]["count"], 15)
+            catalogue = job_supplier_prices.catalogue_prices(needs)
+            self.assertEqual([item["total"] for item in catalogue], [15000, 14000])
+
+            needs, _ = job_supplier_prices.buying_needs(inventory, recipes, "salt")
+            plan = supplier_prices.shopping_plan(needs, supplier_prices.offers_by_item(shopping=True))
+            self.assertEqual(len(plan["best"]["missing"]), 1)
+            self.assertEqual(len(job_supplier_prices.catalogue_prices(needs)), 1)
+
+            job_id = production_job_service.create_job(name="Bottle and nicotine test", created_by_user_id=2)
+            production_job_service.add_recipe_to_job(
+                job_id=job_id, recipe_id=1, recipe_version_id=1, target_bottle_size_ml=30,
+                target_bottle_count=20, mix_target_nic_mg_ml=3, mix_pg_ratio=30, mix_vg_ratio=70,
+                mix_nic_base_mg_ml=100, mix_nicotine_carrier="PG",
+            )
+
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, role="Old Goat", username="Old Goat")
+        view = self.client.get(f"/lab/production-jobs/{job_id}?tab=ingredients&nicotine_kind=freebase")
+        self.assertEqual(view.status_code, 200)
+        page = BeautifulSoup(view.data, "html.parser")
+        self.assertEqual(page.select_one("#job-nicotine-kind option[selected]")["value"], "freebase")
+        self.assertIn("BLCK catalogue prices for bottles and nicotine", page.get_text())
+        self.assertIn("30 ml bottles", page.get_text())
+        self.assertIn("Freebase nicotine · 100 mg/ml · PG", page.get_text())
+        self.assertIn(f"/lab/production-jobs/{job_id}?tab=costs&nicotine_kind=freebase", [
+            link["href"] for link in page.select("a[href]")
+        ])
+
     def test_costing_and_job_ingredients_use_saved_offers(self):
         with flask_app.app_context():
             db = get_db()
@@ -208,7 +298,7 @@ class SupplierPriceTests(unittest.TestCase):
         self.assertIn(b"?tab=ingredients#compare-suppliers", overview.data)
         job_costs = self.client.get(f"/lab/production-jobs/{job_id}?tab=costs")
         self.assertEqual(job_costs.status_code, 200)
-        self.assertIn(b"Supplier estimate for ingredients still to buy", job_costs.data)
+        self.assertIn(b"Supplier estimate for remaining ingredients and bottles", job_costs.data)
         self.assertIn(b"R120.00", job_costs.data)
         self.assertIn(b"This is a partial estimate", job_costs.data)
         view = self.client.get(f"/lab/production-jobs/{job_id}?tab=ingredients")

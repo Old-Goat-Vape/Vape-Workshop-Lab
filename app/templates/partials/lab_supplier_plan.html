@@ -1,4 +1,4 @@
-{% macro basket(plan, mode, job_id) %}
+{% macro basket(plan, mode, job_id, nicotine_kind) %}
   {% if plan.lines %}
   {% for channel, lines in plan.lines|groupby('offer.channel') %}
   <h4 class="h6 mt-3">{{ channel }}</h4>
@@ -10,8 +10,8 @@
       · R{{ '%.2f'|format(line.total / 100) }}
       {% if line.extra > 0 %} · {{ '%g'|format(line.extra) }} {{ line.offer.unit }} extra{% endif %}
       <br><small class="text-secondary">{{ line.offer.kind|capitalize }} · {{ line.offer.dated }}</small>
-      {% if job_id %}
-      <a class="d-inline-block ms-2" href="{{ url_for('production_jobs.detail', job_id=job_id, tab='ingredients', basket=mode, buy=line.need.row_id, _anchor='record-purchase') }}">Fill purchase form</a>
+      {% if job_id and line.need.row_id %}
+      <a class="d-inline-block ms-2" href="{{ url_for('production_jobs.detail', job_id=job_id, tab='ingredients', basket=mode, buy=line.need.row_id, nicotine_kind=nicotine_kind, _anchor='record-purchase') }}">Fill purchase form</a>
       {% endif %}
     </li>
     {% endfor %}
@@ -36,8 +36,27 @@
   <div class="card-body">
     <div class="d-flex flex-wrap justify-content-between gap-2">
       <h3 class="h5">Compare supplier prices</h3>
-      <a href="{{ url_for('supplier_prices.index') }}">Import or review prices</a>
+      <a href="{{ url_for('supplier_prices.index', job_id=supplier_job_id|default(none), nicotine_kind=nicotine_kind|default(none)) }}">Import or review prices</a>
     </div>
+    {% if nicotine_selection and nicotine_selection.spec %}
+    <form method="get" action="{{ url_for('production_jobs.detail', job_id=supplier_job_id, _anchor='compare-suppliers') }}" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+      <input type="hidden" name="tab" value="ingredients">
+      <div>
+        <label class="form-label" for="job-nicotine-kind">Nicotine for this comparison · {{ '%g'|format(nicotine_selection.spec[1]) }} mg/ml · {{ nicotine_selection.spec[0] }}</label>
+        <select class="form-select" id="job-nicotine-kind" name="nicotine_kind" required>
+          <option value="">Choose nicotine type</option>
+          <option value="freebase" {% if nicotine_kind == 'freebase' %}selected{% endif %}>Freebase</option>
+          <option value="salt" {% if nicotine_kind == 'salt' %}selected{% endif %}>Salt</option>
+        </select>
+      </div>
+      <button class="btn btn-outline-warning">Apply</button>
+    </form>
+    {% elif nicotine_selection and nicotine_selection.mixed %}
+    <p class="text-warning">This job uses more than one nicotine specification. Price the different strengths and carriers separately.</p>
+    {% endif %}
+    {% if supplier_job_id %}
+    <p class="text-secondary small">Bottle counts come from the remaining production target. Check any packaging you already have before ordering.</p>
+    {% endif %}
     {% if supplier_error %}
       <p class="text-warning">{{ supplier_error }}</p>
     {% elif supplier_plan %}
@@ -47,13 +66,29 @@
       {% elif plan.missing and not plan.lines %}
         <p class="text-secondary">No reviewed prices enabled for shopping cover these quantities. Import a supplier document, confirm the matches and enable it for shopping.</p>
       {% endif %}
-      {{ basket(plan, 'best', supplier_job_id) }}
+      {{ basket(plan, 'best', supplier_job_id, nicotine_kind|default(none)) }}
       {% if supplier_plan.single and plan.supplier_count != 1 %}
-        <details class="mb-2"><summary>Best single-supplier basket</summary>{{ basket(supplier_plan.single, 'single', supplier_job_id) }}</details>
+        <details class="mb-2"><summary>Best single-supplier basket</summary>{{ basket(supplier_plan.single, 'single', supplier_job_id, nicotine_kind|default(none)) }}</details>
       {% endif %}
       {% if plan.provisional and supplier_plan.confirmed %}
-        <details><summary>Best basket with confirmed delivery</summary>{{ basket(supplier_plan.confirmed, 'confirmed', supplier_job_id) }}</details>
+        <details><summary>Best basket with confirmed delivery</summary>{{ basket(supplier_plan.confirmed, 'confirmed', supplier_job_id, nicotine_kind|default(none)) }}</details>
       {% endif %}
+    {% endif %}
+    {% if catalogue_prices %}
+    <details class="mt-3" open>
+      <summary>BLCK catalogue prices for bottles and nicotine</summary>
+      <p class="small text-secondary">Scraped prices before delivery. Check stock quantities with BLCK.</p>
+      <ul class="list-group list-group-flush">
+      {% for price in catalogue_prices %}
+        <li class="list-group-item px-0">
+          <strong>{{ price.need.label }}</strong> · R{{ '%.2f'|format(price.total / 100) }}<br>
+          {{ price.title }}{% if price.variant %} · {{ price.variant }}{% endif %}
+          · {{ price.count }} × {{ '%g'|format(price.pack) }} {{ price.need.unit }}
+          {% if price.dated %}<span class="text-secondary"> · {{ price.dated }}</span>{% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    </details>
     {% endif %}
   </div>
 </section>

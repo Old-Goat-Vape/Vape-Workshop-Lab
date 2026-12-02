@@ -16,7 +16,7 @@ from flask import (
 from models import recipes_repo
 from services import production_job_finance_service as finance
 from services import production_job_service as pjs
-from services import production_pay_service as pay, supplier_prices
+from services import production_pay_service as pay, supplier_prices, job_supplier_prices
 from services.recipe_cost_calculator_service import recipe_picker_rows
 from utils.auth import (
     can_access_private_costs,
@@ -157,14 +157,14 @@ def detail(job_id: int):
     supplier_plan = None
     supplier_error = None
     purchase_prefill = None
+    nicotine_kind = request.args.get("nicotine_kind")
+    if nicotine_kind not in {"freebase", "salt"}:
+        nicotine_kind = None
+    nicotine_selection = None
+    catalogue_prices = []
     if can_compare_suppliers and tab in {"ingredients", "costs"}:
-        needs = [
-            supplier_prices.shopping_need(
-                key=row["ingredient_type"] if row["ingredient_type"] in {"vg", "pg"} else row["ingredient_id"],
-                label=row["display_name"], quantity=row["still_to_buy_ml"], row_id=row["id"],
-            )
-            for row in inventory if row["still_to_buy_ml"] > 0
-        ]
+        needs, nicotine_selection = job_supplier_prices.buying_needs(inventory, overview["recipes"], nicotine_kind)
+        catalogue_prices = job_supplier_prices.catalogue_prices(needs)
         try:
             supplier_plan = supplier_prices.shopping_plan(needs, supplier_prices.offers_by_item(shopping=True))
         except ValueError as exc:
@@ -179,6 +179,9 @@ def detail(job_id: int):
         "production_jobs/detail.html",
         can_compare_suppliers=can_compare_suppliers,
         supplier_plan=supplier_plan,
+        catalogue_prices=catalogue_prices,
+        nicotine_kind=nicotine_kind,
+        nicotine_selection=nicotine_selection,
         supplier_error=supplier_error,
         supplier_job_id=job_id if can_compare_suppliers else None,
         purchase_prefill=purchase_prefill,
@@ -378,7 +381,10 @@ def record_purchase(job_id: int):
         flash("Purchase recorded for this job inventory.", "success")
     except (TypeError, ValueError) as exc:
         flash(str(exc) or "Could not record purchase.", "danger")
-    return redirect(url_for("production_jobs.detail", job_id=job_id, tab="ingredients"))
+    nicotine_kind = request.form.get("nicotine_kind")
+    if nicotine_kind not in {"freebase", "salt"}:
+        nicotine_kind = None
+    return redirect(url_for("production_jobs.detail", job_id=job_id, tab="ingredients", nicotine_kind=nicotine_kind))
 
 
 @production_jobs_bp.route("/lab/production-jobs/<int:job_id>/costs/revenue", methods=["POST"])
