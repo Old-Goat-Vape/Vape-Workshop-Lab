@@ -288,6 +288,93 @@ class SupplierPriceTests(unittest.TestCase):
              ("nicotine:freebase:VG:50", 12), ("nicotine:salt:VG:50", 12)],
         )
 
+    def test_catalogue_audit_flags_category_and_pack_errors_without_changing_inventory(self):
+        from services.inventory_service import classify_and_parse
+
+        extract = "Banana Type Extract (Natural) (PG Free)"
+        self.assertEqual(classify_and_parse(extract, "Apex Flavors")["category"], "Flavor")
+        with flask_app.app_context():
+            db = get_db()
+            db.executemany(
+                """INSERT INTO flavor_reference (id, brand, name, category, price_per_ml, price_raw, unit_size_ml)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (711, "Apex Flavors", extract, "Base", 0, None, None),
+                    (712, "AuNic", "Salt Nicotine", "Nicotine", 145, 1450, 1000),
+                    (713, "Clyrolinx", "Apple Mint Ice (It’s Nic Salt)", "Nicotine", 1, 30, 30),
+                ],
+            )
+            db.execute("INSERT INTO library_items (reference_id, current_stock) VALUES (711, 30)")
+            db.execute(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, vendor, product_title, variant_title,
+                    pack_volume_ml, pack_price, price_per_ml, available)
+                   VALUES ('65596653582', '365087391758', 'BLCK', 'PG (Propylene Glycol)', '5 Litre', 5000, 500, 0.1, 1)"""
+            )
+            db.execute(
+                """INSERT OR REPLACE INTO costing_canonical_variants (role, label, source_variant_id, status)
+                   VALUES ('pg', 'PG', '365087391758', 'active')"""
+            )
+            db.commit()
+        with self.client.session_transaction() as session:
+            session.update(user_id=2, username="Old Goat", role="Old Goat")
+        page = self.client.get("/library/catalogue-audit?cat=Base")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Banana Type Extract", page.data)
+        self.assertNotIn(b"Apple Mint Ice", page.data)
+        report = self.client.get("/library/catalogue-audit?format=json").get_json()
+        findings = {item["reference_id"]: item for item in report["findings"]}
+        self.assertTrue(report["canonical_purchases"]["pg"]["verified"])
+        self.assertFalse(report["canonical_purchases"]["salt_nic"]["verified"])
+        self.assertEqual(findings[711]["suggested_category"], "Flavor")
+        self.assertEqual(findings[711]["stock_lots"], 1)
+        self.assertIn("pack_price_mismatch", findings[712]["issues"])
+        self.assertIn("check_lab_eligibility", findings[713]["issues"])
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute("SELECT category FROM flavor_reference WHERE id = 711").fetchone()[0], "Base")
+        with self.client.session_transaction() as session:
+            session.update(user_id=1, username="member1", role="member")
+        self.assertNotEqual(self.client.get("/library/catalogue-audit?format=json").status_code, 200)
+
+    def test_shared_inventory_displays_exact_scraped_prices_without_changing_stock_costs(self):
+        with flask_app.app_context():
+            db = get_db()
+            db.executemany(
+                "INSERT INTO flavor_reference (id, brand, name, category, source, price_per_ml) VALUES (?, ?, ?, 'Flavor', ?, ?)",
+                [(701, "CAP", "Fizz Pop", "Manual", 0), (702, "CAP", "Sugar Cookie V2", "Manual", 0),
+                 (703, "CAP", "Coconut", "Manual", 2.5)],
+            )
+            db.executemany(
+                "INSERT INTO library_items (reference_id, current_stock, cost_per_unit) VALUES (?, 100, 1.25)",
+                [(701,), (702,), (703,)],
+            )
+            db.executemany(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, vendor, product_title, variant_title,
+                    pack_volume_ml, pack_price, price_per_ml, available, last_scraped)
+                   VALUES (?, ?, 'CAP', ?, '10ml', 10, ? * 10, ?, ?, '2026-10-07')""",
+                [
+                    ("701", "701", "Fizz Pop Enhancer Concentrate (CAP)", 3.5, 3.5, 1),
+                    ("703", "703", "Fizz Pop Enhancer Concentrate (CAP)", 1.0, 1.0, 0),
+                    ("702", "702", "Sugar Cookie V1 Concentrate (CAP)", 4.5, 4.5, 1),
+                ],
+            )
+            db.commit()
+        page = self.client.get("/library?view=inventory")
+        self.assertEqual(page.status_code, 200)
+        rows = BeautifulSoup(page.data, "html.parser").select(".flavor-table tbody tr")
+        prices = {row.select("td")[0].select_one("small").get_text(strip=True):
+                  row.select("td")[2].get_text(" ", strip=True) for row in rows}
+        self.assertEqual(prices["Fizz Pop"], "R 3.50 BLCK catalogue · 2026-10-07")
+        self.assertEqual(prices["Sugar Cookie V2"], "No price found")
+        self.assertTrue(prices["Coconut"].startswith("R 2.50 Manual"))
+        detail = self.client.get("/library/flavor/701/detail?view=inventory").get_json()["item"]
+        self.assertEqual(detail["catalogue_price_per_ml"], 3.5)
+        self.assertEqual(detail["price_per_ml"], 0)
+        with flask_app.app_context():
+            paid = get_db().execute("SELECT cost_per_unit FROM library_items WHERE reference_id=701").fetchone()[0]
+            self.assertEqual(paid, 1.25)
+
     def test_job_quote_uses_reviewed_rate_then_exact_scraped_variant(self):
         from services import job_quote_estimate
 

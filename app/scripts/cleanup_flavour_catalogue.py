@@ -7,6 +7,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from services.lab_catalogue_audit import audit_lab_catalogue
 from services.catalogue_cleanup_service import (
     duplicate_plan,
     consolidate_group,
@@ -18,6 +19,8 @@ from services.catalogue_cleanup_service import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True)
+    parser.add_argument("--lab-audit", action="store_true",
+                        help="Read-only audit of Lab prices, categories, stock links and BLCK variants")
     parser.add_argument(
         "--apply-plan",
         help="Previously reviewed JSON preview; default is read-only preview",
@@ -41,6 +44,8 @@ def main():
         "--backup", help="New, non-existing backup file; mandatory when applying"
     )
     args = parser.parse_args()
+    if args.lab_audit and (args.apply_plan or args.target_id or args.category_id):
+        parser.error("--lab-audit is read only")
     path = Path(args.db).resolve(strict=True)
     db = sqlite3.connect(
         path.as_uri() + "?mode=rw" if args.apply_plan else path.as_uri() + "?mode=ro",
@@ -49,6 +54,10 @@ def main():
     )
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    if args.lab_audit:
+        print(json.dumps(audit_lab_catalogue(db), indent=2))
+        db.close()
+        return
     if not args.apply_plan:
         print(
             json.dumps(

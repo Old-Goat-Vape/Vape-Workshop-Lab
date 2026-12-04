@@ -213,6 +213,12 @@ def _hw_score(text: str, brand: str) -> int:
     return s
 
 
+def is_pg_free_extract(name: str) -> bool:
+    """A carrier-free extract label does not describe a PG base liquid."""
+    text = unescape(name or "")
+    return bool(re.search(r"\bextract\b", text, re.I) and re.search(r"\bpg[\s-]+free\b", text, re.I))
+
+
 def merge_category_bucket(
     brand: str,
     name: str,
@@ -233,6 +239,8 @@ def merge_category_bucket(
         return NICOTINE
     if product_kind(brand, name) == "Hardware":
         return HARDWARE
+    if is_pg_free_extract(name) and product_kind(brand, name) is None:
+        return FLAVOR
     if bs >= 3:
         return BASE
     if hs >= 3:
@@ -274,6 +282,9 @@ def suggest_category_correction(
     if cur == NICOTINE or ns >= 3:
         target = NICOTINE
         t_reason = "nicotine_signal"
+    elif is_pg_free_extract(name) and product_kind(brand, name) is None:
+        target = FLAVOR
+        t_reason = "pg_free_extract"
     elif bs >= 3:
         target = BASE
         t_reason = "base_signal"

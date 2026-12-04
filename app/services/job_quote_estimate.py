@@ -1,38 +1,19 @@
 """Pre-purchase job costing from locked recipes and catalogue prices."""
 
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
-import re
+from decimal import Decimal
 from statistics import median
 
-from config.catalogue_identity import canonical_item
 from config.canonical_library_brands import canonical_library_brand
-from config.reference_category_infer import merge_category_bucket
 from db import get_db
 from services import blck_canonical_costing_service, job_supplier_prices, production_job_service, supplier_prices
+from services.catalogue_concentrate_prices import (
+    get_concentrate_catalogue,
+    price_number as _number,
+    reference_price,
+    scraped_concentrates,
+)
 from services.supplier_product_identity import bottle_key, nicotine_key
-from services.supplier_quote_parser import concentrate_name
-
-
-_PRICING_ALIASES = {
-    ("CAP", "fizz pop enhancer"): "Fizz Pop",
-    ("CAP", "sugar cookie v1"): "Sugar Cookie",
-}
-
-
-def _pricing_identity(brand, name, category="Flavor"):
-    """Use verified retailer names without changing catalogue or recipe identities."""
-    maker, clean, key = canonical_item(brand, name, category)
-    alias = _PRICING_ALIASES.get((maker, clean.casefold()))
-    return canonical_item(maker, alias, category)[2] if alias else key
-
-
-def _number(value, default=None):
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return default
-    return number if number.is_finite() and number >= 0 else default
 
 
 def quote_input(value, *, maximum, field="markup or extra cost"):
@@ -42,45 +23,6 @@ def quote_input(value, *, maximum, field="markup or extra cost"):
     if amount is None or amount > maximum:
         raise ValueError(f"Enter a valid {field} between 0 and {maximum}.")
     return amount
-
-
-def _catalogue_source(entry):
-    return " · ".join(part for part in (entry["source"] or "Catalogue", (entry["last_scraped"] or "")[:10]) if part)
-
-
-def _scraped_concentrates(db):
-    """Keep the latest price for an exact manufacturer and formulation."""
-    rates = {}
-    flavorah_rates = {}
-    for row in db.execute(
-        """SELECT product_title, variant_title, vendor, price_per_ml, last_scraped
-           FROM blck_product_variants
-           WHERE source = 'BLCK' AND available = 1 AND price_per_ml > 0
-             AND nicotine_strength_mg_ml IS NULL
-           ORDER BY last_scraped DESC, pack_volume_ml ASC, id"""
-    ):
-        # Pack format is irrelevant to identity. Keep formulation markers,
-        # including strength percentages and Capella's product series.
-        title = re.sub(r"\s+-\s+\d+(?:\.\d+)?\s*(?:ml|l)\s*$", "", row["product_title"] or "", flags=re.I)
-        vendor = row["vendor"] or ""
-        # BLCK's older and newer parenthetical maker labels for Super Aromas.
-        title = re.sub(r"\((?:S|SSA)\s*/\s*SUPA\)\s*$", "(SSA)", title, flags=re.I)
-        brand, name = concentrate_name(title, vendor)
-        if vendor and brand == vendor.upper() and title.casefold().startswith(vendor.casefold() + " "):
-            brand, name = concentrate_name(title[len(vendor):].strip(), vendor)
-        series = re.search(r"\b(SL|ES|Silver\s*Line|Euro\s*Series)\b", row["variant_title"] or "", re.I)
-        if brand == "CAP" and series and canonical_item(brand, name)[0] == "CAP":
-            name = f"{name} {series[0]}"
-        if merge_category_bucket(brand, name, "Flavor", 0) != "Flavor":
-            continue
-        key = _pricing_identity(brand, name)
-        rate = _number(row["price_per_ml"])
-        if key and rate:
-            date = (row["last_scraped"] or "")[:10]
-            rates.setdefault(key, (rate, f"BLCK catalogue · {date}".rstrip(" ·")))
-            if canonical_library_brand(brand, name) == "FLV":
-                flavorah_rates.setdefault(key, rate)
-    return rates, flavorah_rates
 
 
 def _supplier_rate(offers):
@@ -121,24 +63,15 @@ def estimate_job(job, recipes, inventory, *, nicotine_kind=None, markup=None, ex
     if not recipes:
         return dict(rows=[], total=0, missing=0, per_bottle=None, client_price=None, source_counts={})
 
-    flavours = {}
-    priced_catalogue = {}
+    flavours, priced_catalogue = get_concentrate_catalogue(db)
     confirmed_offers = supplier_prices.offers_by_item() if use_supplier else {}
     offers_by_identity = defaultdict(list)
-    for entry in db.execute(
-        """SELECT id, name, brand, category, price_per_ml, source, last_scraped, active
-           FROM flavor_reference WHERE lower(category) IN ('flavor', 'flavour')
-           ORDER BY last_scraped DESC, id"""
-    ):
-        identity = _pricing_identity(entry["brand"], entry["name"], entry["category"])
-        flavours[entry["id"]] = (entry, identity)
-        if entry["active"] and identity and _number(entry["price_per_ml"]):
-            priced_catalogue.setdefault(identity, entry)
+    for reference_id, (_, identity) in flavours.items():
         if identity:
-            offers_by_identity[identity].extend(confirmed_offers.get(entry["id"], ()))
+            offers_by_identity[identity].extend(confirmed_offers.get(reference_id, ()))
 
     base = blck_canonical_costing_service.get_canonical_costing_snapshot()["roles"]
-    scraped, flavorah_rates = _scraped_concentrates(db)
+    scraped, flavorah_rates = scraped_concentrates(db)
     flavorah_estimate = median(flavorah_rates.values()) if flavorah_rates else None
     sample_size = len(flavorah_rates)
     for line in inventory:
@@ -162,12 +95,8 @@ def estimate_job(job, recipes, inventory, *, nicotine_kind=None, markup=None, ex
             if rate:
                 basis = "supplier"
             else:
-                entry = original if original and original["active"] and _number(original["price_per_ml"]) else priced_catalogue.get(identity)
-                if entry:
-                    rate, source = _number(entry["price_per_ml"]), _catalogue_source(entry)
-                elif identity in scraped:
-                    rate, source = scraped[identity]
-                elif original and flavorah_estimate is not None and canonical_library_brand(original["brand"], original["name"]) == "FLV":
+                rate, source = reference_price(original, identity, priced_catalogue, scraped)
+                if not rate and original and flavorah_estimate is not None and canonical_library_brand(original["brand"], original["name"]) == "FLV":
                     rate, basis = flavorah_estimate, "brand_estimate"
                     source = f"BLCK Flavorah estimate · median of {sample_size} {'flavour' if sample_size == 1 else 'flavours'}"
         required = _number(line["required_ml"], Decimal(0))

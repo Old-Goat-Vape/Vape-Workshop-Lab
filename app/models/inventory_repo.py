@@ -218,7 +218,7 @@ def select_library_index_rows(
         select_sql = (
             "SELECT l.id, l.reference_id, l.current_stock, l.unit, l.low_stock_threshold, l.status, l.active, "
             "r.name, r.brand, r.category, r.profiles, r.url, r.product_url, "
-            "r.vc_url, r.source, r.avg_usage, r.rating, r.price_per_ml, r.price_10ml, "
+            "r.vc_url, r.source, r.last_scraped, r.avg_usage, r.rating, r.price_per_ml, r.price_10ml, "
             "COALESCE(fra.avg_pct, 1.0) AS active_avg_usage, "
             "fra.avg_pct AS recipe_avg_usage, "
             "COALESCE(fra.recipe_count, 0) AS recipe_count, "
@@ -268,6 +268,7 @@ def select_flavor_detail(*, reference_id: int, include_inventory: bool) -> Optio
             COALESCE(r.category, '') AS category,
             COALESCE(r.profiles, '') AS profiles,
             COALESCE(r.source, '') AS source,
+            r.last_scraped,
             COALESCE(r.price_per_ml, 0.0) AS price_per_ml,
             COALESCE(r.price_10ml, 0.0) AS price_10ml,
             COALESCE(r.avg_usage, 0.0) AS avg_usage,

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Catalogue audit · Lab{% endblock %}
+{% block content %}
+<a href="{{ url_for('library.index', view='inventory') }}" class="link-warning">← Inventory</a>
+<h1 class="my-3">Catalogue audit</h1>
+<p>{{ '{:,}'.format(report.active_references) }} active catalogue items · {{ '{:,}'.format(report.available_blck_variants) }} available BLCK variants</p>
+
+<h2 class="h5">Job costing purchases</h2>
+<ul class="list-unstyled">
+  {% for role, check in report.canonical_purchases.items() %}
+  <li class="mb-1">{{ check.label or {'pg': 'PG', 'vg': 'VG', 'freebase_nic': 'Freebase nicotine', 'salt_nic': 'Salt nicotine'}[role] }}
+    {% if check.verified %} · R{{ '%.2f'|format(check.pack_price) }} per pack · R{{ '%.4f'|format(check.price_per_ml) }}/ml
+    {% if check.last_scraped %}<span class="text-secondary">· BLCK {{ check.last_scraped[:10] }}</span>{% endif %}
+    {% else %}<span class="text-warning">· Needs verification</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if report.bulk_stock %}
+<p>Bulk stock{% for item in report.bulk_stock %} · {{ item.name }} {{ item.current_stock }} {{ item.unit }}{% endfor %}</p>
+{% endif %}
+<p>{{ report.variant_findings|length }} saved BLCK variants need a price or specification check.
+  <a class="link-warning" href="{{ url_for('library.catalogue_audit', format='json') }}">View full audit data</a></p>
+
+<h2 class="h5">Items to check</h2>
+<form class="d-flex flex-wrap gap-2 align-items-end mb-3" method="get">
+  <label>Category
+    <select class="form-select" name="cat">
+      <option value="">All categories</option>
+      {% for name, count in report.categories|dictsort %}
+      <option value="{{ name }}" {% if category == name %}selected{% endif %}>{{ name }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Issue
+    <select class="form-select" name="issue">
+      <option value="">All issues</option>
+      {% for code, count in report.reference_issue_counts|dictsort %}
+      <option value="{{ code }}" {% if issue == code %}selected{% endif %}>{{ code|replace('_', ' ')|capitalize }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn btn-warning">Filter</button>
+</form>
+<p>{{ matched }} flagged items · Page {{ page }} of {{ pages }}</p>
+<div class="table-responsive">
+  <table class="table table-dark align-middle">
+    <thead><tr><th>Item</th><th>Category</th><th>Catalogue price</th><th>Lab use</th><th>Issues</th></tr></thead>
+    <tbody>
+      {% for row in findings %}
+      <tr>
+        <th scope="row"><a class="link-warning" href="{{ url_for('library.index', view='reference', search=row.name) }}">{{ row.brand }} {{ row.name }}</a></th>
+        <td>{{ row.category }}{% if row.category != row.suggested_category %} → {{ row.suggested_category }}{% endif %}</td>
+        <td>
+          {% if row.price_per_ml %}R{{ '%.4f'|format(row.price_per_ml) }}/ml
+          {% elif row.pack_price %}R{{ '%.2f'|format(row.pack_price) }} per pack
+          {% else %}No price found{% endif %}
+          {% if row.price_source %}<br>{{ row.price_source }}{% endif %}
+        </td>
+        <td>{{ row.stock_lots }} stock entries · {{ row.recipe_versions }} recipe versions</td>
+        <td>{{ row.issues|join(', ')|replace('_', ' ') }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">No flagged items match these filters.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<nav class="d-flex gap-3" aria-label="Audit pages">
+  {% if page > 1 %}<a class="link-warning" href="{{ url_for('library.catalogue_audit', cat=category, issue=issue, page=page-1) }}">← Previous</a>{% endif %}
+  {% if page < pages %}<a class="link-warning" href="{{ url_for('library.catalogue_audit', cat=category, issue=issue, page=page+1) }}">Next →</a>{% endif %}
+</nav>
+{% endblock %}
