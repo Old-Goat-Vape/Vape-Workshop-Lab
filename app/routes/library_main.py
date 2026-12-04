@@ -1,5 +1,7 @@
-from flask import Blueprint, render_template, request, session, jsonify, redirect, url_for, flash
+from flask import Blueprint, render_template, request, session, jsonify, redirect, url_for, flash, abort
 
+from db import get_db
+from services.lab_catalogue_audit import audit_lab_catalogue
 from utils.auth import login_required, ROLE_HIERARCHY, can_access_private_costs
 from services.inventory_service import (
     effective_user_level,
@@ -47,6 +49,29 @@ def index():
         page_size=page_size,
     )
     return render_template("library_universal.html", **ctx)
+
+
+@library_bp.route("/library/catalogue-audit")
+@login_required
+def catalogue_audit():
+    if not can_access_private_costs(session.get("username"), session.get("role")):
+        abort(403)
+    report = audit_lab_catalogue(get_db())
+    if request.args.get("format") == "json":
+        return jsonify(report)
+    category = request.args.get("cat", "")
+    issue = request.args.get("issue", "")
+    page = max(1, request.args.get("page", 1, type=int))
+    filtered = [
+        row for row in report["findings"]
+        if (not category or row["category"] == category) and (not issue or issue in row["issues"])
+    ]
+    pages = max(1, (len(filtered) + 49) // 50)
+    page = min(page, pages)
+    return render_template(
+        "lab_catalogue_audit.html", report=report, findings=filtered[(page - 1) * 50:page * 50],
+        category=category, issue=issue, page=page, pages=pages, matched=len(filtered),
+    )
 
 
 @library_bp.route("/library/flavor/<int:reference_id>/detail")

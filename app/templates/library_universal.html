@@ -92,6 +92,9 @@
     <a href="{{ url_for('library.index', view=view_type, cat='Hardware') }}" class="tab-link {{ 'active' if current_cat == 'Hardware' and not search }}">⚖️ Hardware</a>
 </div>
 
+{% if can_audit_catalogue %}
+  <a class="btn btn-sm btn-outline-light mb-3" href="{{ url_for('library.catalogue_audit') }}">Catalogue audit</a>
+{% endif %}
 <div class="card">
     <form method="GET" action="{{ url_for('library.index') }}">
         <input type="hidden" name="view" value="{{ view_type }}">
@@ -117,7 +120,7 @@
             <tr>
                 <th>Brand / Name</th>
                 <th>Profile</th>
-                <th>Price / ml</th>
+                <th>{{ 'Catalogue price / ml' if view_type == 'inventory' else 'Price / ml' }}</th>
             <th>Active Avg Usage</th>
                 <th>Status</th>
                 {% if view_type != 'inventory' %}<th>Add Amount</th>{% endif %}
@@ -165,7 +168,17 @@
                     {% endif %}
                 </td>
                 <td><span class="badge">{{ item.profiles or item.category }}</span></td>
-                <td style="color: var(--success);">R {{ "%.2f"|format(item.price_per_ml or 0) }}</td>
+                {% set price = item.catalogue_price_per_ml if view_type == 'inventory' else item.price_per_ml %}
+                <td>
+                    {% if price %}
+                        <span class="text-success">R {{ ('%.4f' if price < 0.01 else '%.2f')|format(price) }}</span>
+                        {% if view_type == 'inventory' %}
+                        <small class="d-block text-secondary">{{ item.catalogue_price_source }}</small>
+                        {% endif %}
+                    {% else %}
+                        <span class="text-secondary">No price found</span>
+                    {% endif %}
+                </td>
                 <td>{{ "%.2f"|format(item.active_avg_usage or 1.0) }}%</td>
                 
                 {% if view_type == 'inventory' %}
@@ -368,13 +381,16 @@ async function openFlavorDetail(referenceId) {
             return;
         }
         const item = body.item || {};
+        const cataloguePrice = {{ (view_type == 'inventory')|tojson }} ? item.catalogue_price_per_ml : item.price_per_ml;
+        const displayPrice = (price) => Number(price) > 0 ? `R ${Number(price).toFixed(Number(price) < 0.01 ? 4 : 2)}` : 'No price found';
         document.getElementById('fd-name').textContent = item.name || 'Flavor';
         document.getElementById('fd-brand').textContent = item.brand || '';
         document.getElementById('fd-grid').innerHTML = [
             _fd('Category / Profile', item.profiles || item.category),
             _fd('Source', item.source),
-            _fd('Price per ml', `R ${(Number(item.price_per_ml || 0)).toFixed(2)}`),
-            _fd('Price 10ml', `R ${(Number(item.price_10ml || 0)).toFixed(2)}`),
+            _fd('Catalogue price per ml', displayPrice(cataloguePrice)),
+            ...(item.catalogue_price_source ? [_fd('Price source', _esc(item.catalogue_price_source))] : []),
+            ...(Number(item.price_10ml) > 0 ? [_fd('10 ml pack price', displayPrice(item.price_10ml))] : []),
             _fd('Active Avg Usage', `${(Number(item.active_avg_usage || 1.0)).toFixed(2)}%`),
             _fd(
                 'Recipe Avg Usage',

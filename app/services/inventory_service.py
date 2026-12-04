@@ -4,9 +4,18 @@ from datetime import datetime
 from functools import wraps
 from typing import Any, Callable, Dict, List, Tuple
 
+from config.reference_category_infer import is_pg_free_extract
 from db import get_db
 from models import inventory_repo
+from services import blck_canonical_costing_service
 from services import flavor_recipe_analytics_service as recipe_analytics
+from services.catalogue_concentrate_prices import (
+    catalogue_source,
+    get_concentrate_catalogue,
+    price_number,
+    reference_price,
+    scraped_concentrates,
+)
 from utils.auth import ROLE_HIERARCHY, can_access_private_costs
 
 # Flask-only helpers used by rank_required
@@ -197,7 +206,7 @@ def classify_and_parse(name: str, brand: str = "") -> Dict[str, Any]:
         return result
 
     base_markers = ["pg", "vg", "peg", "propylene glycol", "vegetable glycerine", "hybrid base"]
-    if any(m in name_clean for m in base_markers):
+    if not is_pg_free_extract(name_clean) and any(m in name_clean for m in base_markers):
         result["category"] = "Base"
         result["unit"] = "ml"
         result["volume"] = 1000.0
@@ -255,7 +264,7 @@ def classify_and_parse(name: str, brand: str = "") -> Dict[str, Any]:
     ]
 
     is_flavor_brand = brand_clean in flavor_brands or any(f" {b} " in f" {brand_clean} " for b in flavor_brands)
-    if is_flavor_brand or any(m in name_clean for m in flavor_markers) or "unicorn" in name_clean or is_flavor_protected or has_volume_marker:
+    if is_pg_free_extract(name_clean) or is_flavor_brand or any(m in name_clean for m in flavor_markers) or "unicorn" in name_clean or is_flavor_protected or has_volume_marker:
         result["category"] = "Flavor"
         result["unit"] = "ml"
         result["volume"] = 10.0
@@ -321,6 +330,38 @@ def log_change(
 # Stock / library operations (extracted from library_main routes)
 # ------------------------------------------------------------------
 
+def _add_inventory_catalogue_prices(items: List[Dict[str, Any]]) -> None:
+    """Resolve replacement prices for the page without changing recorded stock costs."""
+    entries = [item for item in items if not price_number(item.get("price_per_ml"))]
+    concentrates = [item for item in entries if str(item.get("category") or "").lower() in {"flavor", "flavour"}]
+    bases = [item for item in entries if str(item.get("brand") or "").upper() == "BASE"
+             and str(item.get("name") or "").upper() in {"PG", "VG"}]
+    for item in items:
+        own_rate = price_number(item.get("price_per_ml"))
+        item["catalogue_price_per_ml"] = float(own_rate) if own_rate else None
+        item["catalogue_price_source"] = catalogue_source(item) if own_rate else ""
+
+    db = get_db()
+    if concentrates:
+        references, priced_catalogue = get_concentrate_catalogue(db)
+        scraped, _ = scraped_concentrates(db)
+        for item in concentrates:
+            entry, identity = references.get(item.get("reference_id", item["id"]), (None, None))
+            rate, source = reference_price(entry, identity, priced_catalogue, scraped)
+            if rate:
+                item["catalogue_price_per_ml"] = float(rate)
+                item["catalogue_price_source"] = source
+
+    if bases:
+        roles = blck_canonical_costing_service.get_canonical_costing_snapshot(db=db)["roles"]
+        for item in bases:
+            variant = roles.get(item["name"].lower(), {})
+            rate = price_number(variant.get("price_per_ml"))
+            if rate and variant.get("status") == "active":
+                item["catalogue_price_per_ml"] = float(rate)
+                item["catalogue_price_source"] = catalogue_source(variant)
+
+
 def build_library_index_view(
     *,
     view_type: str,
@@ -341,6 +382,8 @@ def build_library_index_view(
         page=page,
         page_size=page_size,
     )
+    if view_type == "inventory":
+        _add_inventory_catalogue_prices(rows)
     for item in rows:
         if not is_old_goat:
             item.pop("cost", None)
@@ -355,6 +398,7 @@ def build_library_index_view(
     return {
         "items": items,
         "view_type": view_type,
+        "can_audit_catalogue": is_old_goat,
         "current_cat": current_cat,
         "search": search_query,
         "user_level": user_level,
@@ -371,6 +415,8 @@ def get_flavor_detail_view(*, reference_id: int, view_type: str) -> Tuple[Dict[s
     if not row:
         return {"status": "error", "message": "Flavor not found."}, 404
     item = dict(row)
+    if include_inventory:
+        _add_inventory_catalogue_prices([item])
     item["recipe_analytics"] = recipe_analytics.get_detail_attachment(int(reference_id))
     return {"status": "success", "item": item}, 200
 
