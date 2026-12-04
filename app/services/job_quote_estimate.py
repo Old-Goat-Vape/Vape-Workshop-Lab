@@ -170,7 +170,16 @@ def estimate_job(job, recipes, inventory, *, nicotine_kind=None, markup=None, ex
                 elif original and flavorah_estimate is not None and canonical_library_brand(original["brand"], original["name"]) == "FLV":
                     rate, basis = flavorah_estimate, "brand_estimate"
                     source = f"BLCK Flavorah estimate · median of {sample_size} {'flavour' if sample_size == 1 else 'flavours'}"
-        add(f'ingredient-{line["id"]}', line["display_name"], line["required_ml"], "ml", rate or None, source, basis)
+        required = _number(line["required_ml"], Decimal(0))
+        shelf_quantity = min(required, _number(line.get("priced_shelf_ml"), Decimal(0)))
+        if use_supplier and shelf_quantity and (rate or shelf_quantity >= required):
+            shelf_cost = _number(line.get("shelf_cost"), Decimal(0))
+            remaining_cost = (required - shelf_quantity) * (rate or Decimal(0))
+            rate = (shelf_cost + remaining_cost) / required
+            source = f"Shared stock + {source}" if shelf_quantity < required else "Shared stock cost"
+            if shelf_quantity >= required:
+                basis = "stock"
+        add(f'ingredient-{line["id"]}', line["display_name"], required, "ml", rate or None, source, basis)
 
     bottles = defaultdict(Decimal)
     nicotine = defaultdict(Decimal)

@@ -53,6 +53,9 @@ def save_customer_quote(job_id: int, amount_cents: int) -> None:
 def record_quoted_sale(job_id: int, expected_cents: int) -> None:
     db = get_db()
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not pjs.order_ready_for_handover(pjs.list_job_batches(job_id)):
+            raise ValueError("Finish steeping and release all batches before recording the handover.")
         result = db.execute(
             """UPDATE production_jobs
                SET revenue_mode = 'actual', revenue_amount = quoted_amount_cents / 100.0,
@@ -289,8 +292,11 @@ def ingredients_consumed_cost(job_id: int) -> dict[str, Any]:
         rate = _effective_cost_per_ml(int(inv["id"]))
         used = float(inv.get("used_ml") or 0)
         purchased = float(inv.get("purchased_ml") or 0)
-        remaining = max(purchased - used, 0.0)
-        used_cost = used * rate
+        purchased_used = min(purchased, max(0.0, used - inv["shared_used_ml"]))
+        remaining = max(purchased - purchased_used, 0.0)
+        used_cost = purchased_used * rate + inv["shared_consumed_cost"]
+        unpriced = max(0.0, used - inv["shared_used_ml"] - (purchased_used if rate else 0))
+        unpriced += inv["unpriced_shared_ml"]
         rem_value = remaining * rate
         # Cash spend from purchase transactions
         db = get_db()
@@ -307,6 +313,7 @@ def ingredients_consumed_cost(job_id: int) -> dict[str, Any]:
                 **inv,
                 "cost_per_ml": rate,
                 "consumed_cost": used_cost,
+                "unpriced_ml": unpriced,
                 "cash_spend": spend,
                 "remaining_stock_value": rem_value,
             }
@@ -397,6 +404,7 @@ def job_financial_summary(job_id: int) -> dict[str, Any]:
         "revenue_mode": job.get("revenue_mode") or "none",
         "ingredients_consumed": float(ingredients["ingredients_consumed_cost"]),
         "ingredient_lines": ingredients["lines"],
+        "unpriced_ingredients": [line for line in ingredients["lines"] if line["unpriced_ml"] > 0.000001],
         "bottles_cost": float(packaging["bottles_cost"]),
         "labels_cost": float(packaging["labels_cost"]),
         "packaging": packaging,

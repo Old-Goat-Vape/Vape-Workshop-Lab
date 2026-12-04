@@ -1171,6 +1171,10 @@ def run_startup_migrations() -> dict:
         ("production_job_inventory_purchases", "source", "TEXT"),
         ("production_job_inventory_purchases", "purchased_at", "DATETIME"),
         ("production_job_inventory", "planned_purchase_ml", "REAL NOT NULL DEFAULT 0"),
+        ("library_items", "cost_per_g", "REAL"),
+        ("production_job_inventory", "shared_used_ml", "REAL NOT NULL DEFAULT 0"),
+        ("production_job_inventory", "shared_consumed_cost", "REAL NOT NULL DEFAULT 0"),
+        ("production_job_inventory", "unpriced_shared_ml", "REAL NOT NULL DEFAULT 0"),
     ):
         try:
             if _add_column_if_missing(table, column, sql):

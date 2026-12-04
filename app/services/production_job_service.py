@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from core.calculator import PG_DENSITY, VG_DENSITY
 from db import get_db
 from models import recipes_repo
 from services import batch_steeping_service, tvw_mix_service
@@ -386,7 +388,7 @@ def job_overview(job_id: int) -> dict[str, Any]:
     }
 
 
-def refresh_job_recipe_totals(job_recipe_id: int) -> None:
+def refresh_job_recipe_totals(job_recipe_id: int, *, commit: bool = True) -> None:
     """Recalculate completed / in-progress from batches (idempotent source of truth)."""
     db = get_db()
     row = db.execute(
@@ -422,7 +424,8 @@ def refresh_job_recipe_totals(job_recipe_id: int) -> None:
             "UPDATE production_jobs SET updated_at = datetime('now') WHERE id = ?",
             (int(parent["production_job_id"]),),
         )
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def start_job_linked_mix(
@@ -609,6 +612,14 @@ def list_job_batches(job_id: int) -> list[dict[str, Any]]:
     return batches
 
 
+def order_ready_for_handover(batches: list[dict[str, Any]]) -> bool:
+    completed = [batch for batch in batches if batch["status"] == "completed"]
+    return bool(completed) and all(
+        batch["steep_due_at"] is not None and not batch["steeping"] and not batch["needs_final_check"]
+        for batch in completed
+    )
+
+
 def local_steep_date(due: datetime) -> str:
     return due.astimezone(SAST).strftime("%d %b %Y at %H:%M")
 
@@ -753,6 +764,64 @@ def sync_job_inventory_requirements(job_id: int) -> None:
     db.commit()
 
 
+def _shared_stock_lots(db, ingredient_type: str, ingredient_id: int | None) -> list[dict[str, Any]]:
+    """Shelf lots in consumption order, with stock and value expressed per ml."""
+    if ingredient_type == ING_FLAVOR and ingredient_id:
+        where, value = "r.id = ?", ingredient_id
+    elif ingredient_type in (ING_PG, ING_VG):
+        base = ingredient_type.upper()
+        # The legacy bulk tanks are recorded in grams.
+        drum = db.execute(
+            "SELECT id, current_stock, unit FROM global_stock WHERE name = ? AND current_stock > 0",
+            (base,),
+        ).fetchone()
+        if drum and drum["unit"] in ("g", "ml"):
+            density = (PG_DENSITY if ingredient_type == ING_PG else VG_DENSITY) if drum["unit"] == "g" else 1.0
+            return [dict(id=drum["id"], available=drum["current_stock"] / density,
+                         units_per_ml=density, rate=0.0, bulk=True)]
+        where, value = "r.brand = 'BASE' COLLATE NOCASE AND r.name = ? COLLATE NOCASE", base
+    else:
+        # The guide's nicotine target describes strength/carrier, not a specific shelf item.
+        return []
+    rows = db.execute(
+        f"""SELECT l.id, l.current_stock, l.cost_per_unit, l.cost_per_g, r.density
+            FROM library_items l JOIN flavor_reference r ON r.id = l.reference_id
+            WHERE {where} AND l.active = 1 AND l.current_stock > 0 AND lower(l.unit) = 'ml'
+            ORDER BY l.id""",
+        (value,),
+    ).fetchall()
+    return [dict(id=row["id"], available=row["current_stock"], units_per_ml=1.0,
+                 rate=(row["cost_per_g"] or 0) * (row["density"] or 0) or row["cost_per_unit"] or 0, bulk=False)
+            for row in rows]
+
+
+def _take_shared_stock(db, inventory, ml: float) -> tuple[float, float, float]:
+    taken = cost = unpriced = 0.0
+    for lot in _shared_stock_lots(db, inventory["ingredient_type"], inventory["ingredient_id"]):
+        amount = min(ml - taken, lot["available"])
+        if amount <= 0:
+            break
+        if lot["bulk"]:
+            db.execute(
+                """UPDATE global_stock SET current_stock = max(0, current_stock - ?),
+                          updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                (amount * lot["units_per_ml"], lot["id"]),
+            )
+        else:
+            db.execute(
+                """UPDATE library_items SET current_stock = max(0, current_stock - ?),
+                          status = CASE WHEN current_stock - ? <= 0.05 THEN 'Empty' ELSE status END,
+                          updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                (amount, amount, lot["id"]),
+            )
+        rate = max(0.0, lot["rate"])
+        taken += amount
+        cost += amount * rate
+        if not rate:
+            unpriced += amount
+    return taken, cost, unpriced
+
+
 def list_job_inventory(job_id: int) -> list[dict[str, Any]]:
     sync_job_inventory_requirements(job_id)
     db = get_db()
@@ -772,19 +841,33 @@ def list_job_inventory(job_id: int) -> list[dict[str, Any]]:
         required = float(d.get("required_ml") or 0)
         purchased = float(d.get("purchased_ml") or 0)
         used = float(d.get("used_ml") or 0)
-        remaining = purchased - used
-        still_to_buy = max(required - purchased, 0.0)
-        if purchased <= 0 and required > 0:
-            status = "not_purchased"
-        elif purchased + 1e-9 < required:
-            status = "short"
-        elif remaining > required * 0.05 and purchased > required:
+        remaining = max(0.0, purchased - (used - float(d["shared_used_ml"])))
+        lots = _shared_stock_lots(db, d["ingredient_type"], d["ingredient_id"])
+        shelf_ml = sum(lot["available"] for lot in lots)
+        outstanding = max(0.0, required - used)
+        priced_shelf_ml = shelf_cost = 0.0
+        shelf_needed = outstanding
+        for lot in lots:
+            take = min(shelf_needed, lot["available"])
+            shelf_needed -= take
+            if lot["rate"] > 0:
+                priced_shelf_ml += take
+                shelf_cost += take * lot["rate"]
+        still_to_buy = max(0.0, outstanding - remaining - shelf_ml)
+        if still_to_buy > 1e-6:
+            status = "short" if remaining or shelf_ml else "not_purchased"
+        elif remaining > outstanding + required * 0.05:
             status = "excess"
         else:
             status = "enough"
+        if still_to_buy <= 1e-6:
+            still_to_buy = 0.0
         d.update(
             {
                 "remaining_ml": remaining,
+                "shelf_ml": shelf_ml,
+                "priced_shelf_ml": priced_shelf_ml,
+                "shelf_cost": shelf_cost,
                 "still_to_buy_ml": still_to_buy,
                 "stock_status": status,
             }
@@ -868,11 +951,28 @@ def _usage_lines_for_volume(*, job_recipe: dict[str, Any], volume_ml: float) -> 
     return lines
 
 
-def complete_batch_for_guided_session(*, mix_session_id: int) -> dict[str, Any] | None:
-    """Idempotent: mark linked batch completed, refresh progress, post inventory + pay once."""
-    from services import production_pay_service as pay
+def _batch_usage(db, session_id: int, job_recipe: dict[str, Any], volume_ml: float) -> dict:
+    planned = {}
+    for line in _usage_lines_for_volume(job_recipe=job_recipe, volume_ml=volume_ml):
+        key = _ingredient_key(line["ingredient_type"], line["ingredient_id"])
+        planned[key] = planned.get(key, 0.0) + line["ml"]
+    measured = {}
+    for row in db.execute(
+        """SELECT payload_json FROM mix_session_steps WHERE mix_session_id = ?
+           AND step_type = 'add_ingredient' AND completed_at IS NOT NULL""",
+        (session_id,),
+    ):
+        payload = json.loads(row["payload_json"])
+        if payload.get("measured_ml") is None:
+            continue
+        category = str(payload.get("category") or "").lower()
+        kind = category if category in (ING_PG, ING_VG, ING_NIC) else ING_FLAVOR
+        key = _ingredient_key(kind, payload.get("ingredient_id") if kind == ING_FLAVOR else None)
+        measured[key] = measured.get(key, 0.0) + float(payload["measured_ml"])
+    return {**planned, **measured}
 
-    db = get_db()
+
+def _post_batch_inventory(db, mix_session_id: int) -> dict[str, Any] | None:
     batch = db.execute(
         "SELECT * FROM production_job_batches WHERE guided_mix_session_id = ?",
         (int(mix_session_id),),
@@ -884,14 +984,8 @@ def complete_batch_for_guided_session(*, mix_session_id: int) -> dict[str, Any] 
     if status == "cancelled":
         return {"batch_id": int(batch_d["id"]), "status": "cancelled", "posted": False}
     if status == "completed" and int(batch_d.get("inventory_posted") or 0) == 1:
-        credit = pay.post_finished_bottle_credit_for_batch(batch_id=int(batch_d["id"]))
-        return {
-            "batch_id": int(batch_d["id"]),
-            "status": "completed",
-            "posted": False,
-            "already_done": True,
-            "credit": credit,
-        }
+        return {"batch_id": int(batch_d["id"]), "status": "completed",
+                "posted": False, "already_done": True}
     if status not in ("planned", "in_progress", "completed"):
         raise ValueError(f"Cannot complete batch in status '{status}'.")
 
@@ -920,30 +1014,24 @@ def complete_batch_for_guided_session(*, mix_session_id: int) -> dict[str, Any] 
 
     posted = False
     if int(batch_d.get("inventory_posted") or 0) != 1 and jr:
-        for line in _usage_lines_for_volume(job_recipe=jr, volume_ml=actual_ml):
-            ml = float(line["ml"] or 0)
+        for (kind, item), ml in _batch_usage(db, mix_session_id, jr, actual_ml).items():
             if ml <= 0:
                 continue
             inv = db.execute(
-                """
-                SELECT id FROM production_job_inventory
-                WHERE production_job_id = ? AND ingredient_type = ?
-                  AND COALESCE(ingredient_id, 0) = ?
-                """,
-                (
-                    int(batch_d["production_job_id"]),
-                    line["ingredient_type"],
-                    int(line.get("ingredient_id") or 0),
-                ),
+                """SELECT id, ingredient_type, ingredient_id FROM production_job_inventory
+                   WHERE production_job_id = ? AND ingredient_type = ?
+                     AND COALESCE(ingredient_id, 0) = ?""",
+                (int(batch_d["production_job_id"]), kind, item),
             ).fetchone()
             if inv:
+                taken, cost, unpriced = _take_shared_stock(db, inv, ml)
                 db.execute(
-                    """
-                    UPDATE production_job_inventory
-                    SET used_ml = used_ml + ?, updated_at = datetime('now')
-                    WHERE id = ?
-                    """,
-                    (ml, int(inv["id"])),
+                    """UPDATE production_job_inventory
+                       SET used_ml = used_ml + ?, shared_used_ml = shared_used_ml + ?,
+                           shared_consumed_cost = shared_consumed_cost + ?,
+                           unpriced_shared_ml = unpriced_shared_ml + ?, updated_at = datetime('now')
+                       WHERE id = ?""",
+                    (ml, taken, cost, unpriced, inv["id"]),
                 )
         db.execute(
             "UPDATE production_job_batches SET inventory_posted = 1 WHERE id = ?",
@@ -951,16 +1039,26 @@ def complete_batch_for_guided_session(*, mix_session_id: int) -> dict[str, Any] 
         )
         posted = True
 
-    db.commit()
-    refresh_job_recipe_totals(int(batch_d["production_job_recipe_id"]))
-    credit = pay.post_finished_bottle_credit_for_batch(batch_id=int(batch_d["id"]))
-    return {
-        "batch_id": int(batch_d["id"]),
-        "status": "completed",
-        "posted": posted,
-        "actual_ml": actual_ml,
-        "credit": credit,
-    }
+    return {"batch_id": int(batch_d["id"]), "status": "completed", "posted": posted, "actual_ml": actual_ml}
+
+
+def complete_batch_for_guided_session(*, mix_session_id: int) -> dict[str, Any] | None:
+    """Idempotently post a guided batch's stock, progress and production credit."""
+    from services import production_pay_service as pay
+
+    db = get_db()
+    with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        result = _post_batch_inventory(db, mix_session_id)
+        if result and result["status"] == "completed":
+            batch = db.execute(
+                "SELECT production_job_recipe_id FROM production_job_batches WHERE id = ?", (result["batch_id"],),
+            ).fetchone()
+            refresh_job_recipe_totals(int(batch["production_job_recipe_id"]), commit=False)
+    if result and result["status"] == "completed":
+        result["credit"] = pay.post_finished_bottle_credit_for_batch(batch_id=result["batch_id"])
+    return result
 
 
 def production_context_for_session(mix_session_id: int) -> dict[str, Any] | None:
