@@ -1145,6 +1145,8 @@ def run_startup_migrations() -> dict:
         ("production_job_batches", "cancelled_at", "DATETIME"),
         ("production_job_batches", "cancelled_by_user_id", "INTEGER"),
         ("production_job_batches", "credit_eligible", "INTEGER NOT NULL DEFAULT 1"),
+        ("production_job_batches", "steep_hold_until", "TEXT"),
+        ("production_job_batches", "released_at", "TEXT"),
         ("production_jobs", "revenue_mode", "TEXT NOT NULL DEFAULT 'none'"),
         ("production_jobs", "revenue_amount", "REAL NOT NULL DEFAULT 0"),
         ("production_jobs", "revenue_note", "TEXT"),

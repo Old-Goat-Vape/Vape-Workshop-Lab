@@ -49,6 +49,35 @@
 </ul>
 
 {% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+{% if tab == 'overview' and job.status != 'cancelled' %}
+  {% if steeping_status.latest_due or steeping_status.missing or (production_mixed and steeping_status.has_completed_batches) %}
+  <section class="pj-board p-3 mb-3" aria-labelledby="job-steeping-heading">
+    <h2 class="h6 mb-2" id="job-steeping-heading">Steeping and handover</h2>
+    {% if steeping_status.latest_due %}
+    <p class="mb-1 text-warning">Latest batch finishes steeping on {{ steeping_status.latest_due }} SAST.</p>
+    {% endif %}
+    {% if steeping_status.missing %}
+    <p class="mb-1 text-warning">Steep time needed for {{ steeping_status.missing }} {{ 'batch' if steeping_status.missing == 1 else 'batches' }}.</p>
+    {% endif %}
+    {% for batch in steeping_status.checks_due %}
+    <div class="mb-2">
+      <p class="mb-1 fw-semibold">Ready for a final check · {{ batch.recipe_name }} · {{ '%g'|format(batch.completed_bottles) }} bottles</p>
+      {% if can_manage %}
+      <form method="post" class="d-flex flex-wrap gap-2" action="{{ url_for('production_jobs.batch_final_check', job_id=job.id, batch_id=batch.id) }}">
+        <input type="hidden" name="token" value="{{ session.job_order_token }}">
+        <button type="submit" name="action" value="release" class="btn btn-sm btn-success">Ready to hand over</button>
+        <button type="submit" name="action" value="hold" class="btn btn-sm btn-outline-warning">More time (+1 day)</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% if production_mixed and not steeping_status.latest_due and not steeping_status.missing and not steeping_status.checks_due %}
+    <p class="mb-1 text-success">Order ready to hand over · {{ '%g'|format(overview.target_bottles) }} bottles</p>
+    {% endif %}
+    <a href="{{ url_for('production_jobs.detail', job_id=job.id, tab='production') }}" class="link-warning">View batch steeping</a>
+  </section>
+  {% endif %}
+{% endif %}
 {% if quote_actions %}
 <section class="pj-board p-3 p-md-4 mb-4" id="customer-order" aria-labelledby="customer-order-heading">
   <h2 class="h5 mb-3" id="customer-order-heading">Customer order</h2>
@@ -61,7 +90,9 @@
   {% else %}
     <ul class="list-unstyled mb-2">
       {% for item in recipes %}
-      <li>{{ item.target_bottle_count }} × {{ item.recipe_name }} · {{ '%g'|format(item.target_bottle_size_ml) }} ml</li>
+      <li>{{ item.target_bottle_count }} × {{ item.recipe_name }} · {{ '%g'|format(item.target_bottle_size_ml) }} ml
+        <span class="small text-secondary">· {{ '%g'|format(item.completed_bottles) }} finished · {{ '%g'|format(item.bottles_to_start) }} to start</span>
+      </li>
       {% endfor %}
     </ul>
     {% if job.quoted_amount_cents is not none %}
@@ -86,10 +117,13 @@
       <input type="hidden" name="amount" value="{{ '%.2f'|format(job.quoted_amount_cents / 100) }}">
       <button type="submit" class="btn btn-warning">Record sale at quoted price</button>
     </form>
-    {% elif job.quoted_amount_cents is not none %}
+    {% elif job.quoted_amount_cents is not none and job.status != 'complete' %}
     <div class="d-flex flex-wrap gap-2">
-      {% for item in recipes if item.remaining_bottles > 0 and not item.in_progress_ml %}
-      <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.mix_for_job', job_id=job.id, job_recipe_id=item.id) }}">Mix {{ item.recipe_name }} · {{ '%g'|format(item.remaining_bottles) }} left</a>
+      {% for item in recipes if item.bottles_to_start > 0 %}
+      <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.mix_for_job', job_id=job.id, job_recipe_id=item.id) }}">Mix {{ item.recipe_name }} · {{ '%g'|format(item.bottles_to_start) }} to start</a>
+      {% endfor %}
+      {% for batch in batches if batch.status == 'in_progress' and batch.operator_user_id == operator_user_id and batch.guided_mix_session_id %}
+      <a class="btn btn-outline-warning" href="{{ url_for('tvw_recipes.tvw_guided_mix_session', session_id=batch.guided_mix_session_id) }}">Resume {{ batch.recipe_name }} · batch #{{ batch.id }}</a>
       {% endfor %}
       {% if overview.in_progress_ml %}
       <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='production') }}">View mixes in progress</a>
@@ -200,7 +234,7 @@
           {% endif %}
         </div>
       </div>
-      {% if can_produce %}
+      {% if can_produce and r.bottles_to_start > 0 and job.status not in ['complete', 'cancelled'] %}
       <div class="align-self-md-center">
         <a class="btn btn-warning fw-semibold" href="{{ url_for('production_jobs.mix_for_job', job_id=job.id, job_recipe_id=r.id) }}">Mix for this job</a>
       </div>
@@ -310,6 +344,7 @@
         <th>Status</th>
         <th>Started</th>
         <th>Completed</th>
+        <th>Steeping</th>
         <th></th>
       </tr>
     </thead>
@@ -328,7 +363,28 @@
         <td class="small text-secondary">{{ b.started_at or '—' }}</td>
         <td class="small text-secondary">{{ b.completed_at or '—' }}</td>
         <td>
+          {% if b.status == 'completed' %}
+            {% if b.steeping %}
+            <span class="text-warning">Steeping until {{ b.steep_due_local }} SAST</span>
+            {% elif not b.steep_due_at %}
+            <span class="text-warning">Steep time needed</span>
+            {% elif b.needs_final_check %}
+            <span class="text-warning">Final check due</span>
+            {% elif b.steep_days or b.steep_hold_until %}
+            <span class="text-success">Ready to hand over</span>
+            {% else %}
+            <span class="text-success">Shake &amp; vape</span>
+            {% endif %}
+            {% if b.operator_user_id == operator_user_id and b.guided_mix_session_id %}
+            <a class="link-warning d-block" href="{{ url_for('tvw_recipes.tvw_batch_steeping', session_id=b.guided_mix_session_id) }}">Batch steep plan</a>
+            {% endif %}
+          {% endif %}
+        </td>
+        <td>
           {% if b.status == 'in_progress' and can_produce %}
+          {% if b.operator_user_id == operator_user_id and b.guided_mix_session_id %}
+          <a class="btn btn-sm btn-outline-warning mb-1" href="{{ url_for('tvw_recipes.tvw_guided_mix_session', session_id=b.guided_mix_session_id) }}">Resume batch</a>
+          {% endif %}
           <form method="post" action="{{ url_for('production_jobs.cancel_batch', job_id=job.id, batch_id=b.id) }}" onsubmit="return confirm('Cancel this batch? It will not count toward the job.');">
             <button class="btn btn-sm btn-outline-danger" type="submit">Cancel</button>
           </form>
@@ -336,7 +392,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="10" class="text-secondary">No production batches yet.</td></tr>
+      <tr><td colspan="11" class="text-secondary">No production batches yet.</td></tr>
       {% endfor %}
     </tbody>
   </table>
