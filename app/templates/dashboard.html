@@ -3,55 +3,39 @@
 {% block title %}Dashboard - Old Goat Lab{% endblock %}
 
 {% block content %}
-<div class="mb-3 d-flex flex-wrap align-items-center gap-3">
-    <div class="flex-shrink-0 d-none d-sm-block">
-        {% with logo_href = url_for('dashboard_index'), show_wordmark = false %}{% include "partials/og_brand.html" %}{% endwith %}
-    </div>
-    <div>
-        <div class="og-page-eyebrow mb-1">Your business workspace</div>
-        <h1 class="h3 fw-bold mb-0">Old Goat Lab</h1>
-    </div>
-</div>
+<header class="tvw-dashboard-welcome">
+  <h1 class="tvw-dashboard-title">Old Goat Lab</h1>
+  <p class="tvw-dashboard-lead">Plan production, manage shared stock and track sales.</p>
+</header>
 
-<section class="card mb-4"><div class="card-body p-4">
-  <h2 class="h4">Keep Old Goat moving</h2>
-  <p class="fs-5 text-secondary">Plan production, manage stock and follow your sales.</p>
-  <a class="btn btn-warning btn-lg" href="{{ url_for('tvw_recipes.tvw_recipe_library') }}">Mix in TVW Calculator →</a>
-  <p class="text-secondary mt-3 mb-0">Mixing happens in TVW Calculator. Your stash is shared with the Lab.</p>
-</div></section>
-
-<h2 class="h4 mb-3">Run your day</h2>
 <div class="row g-3">
   {% if can_access_production_jobs %}
-  <div class="col-12 col-lg-4"><section class="card h-100"><div class="card-body p-4 d-flex flex-column">
-    <div class="og-page-eyebrow mb-2">Production</div>
-    <h3 class="h4">Your mixing jobs</h3>
+  <div class="col-12 col-lg-4"><section class="tvw-action-card h-100"><div class="d-flex flex-column h-100">
+    <h2 class="tvw-action-card-title">Production jobs</h2>
     <p class="text-secondary">Plan bottle quantities, check ingredients and follow each job through production.</p>
-    <a class="btn btn-outline-warning mt-auto" href="{{ url_for('production_jobs.index') }}">Open production jobs</a>
-    <a class="mt-3" href="{{ url_for('production_jobs.create') }}">Create a job</a>
-    <a class="mt-3" href="{{ url_for('production_jobs.earnings') }}">Helper earnings &amp; payments</a>
+    <a class="tvw-action-card-btn tvw-action-card-btn--primary" href="{{ url_for('production_jobs.index') }}">Open production jobs</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('production_jobs.create') }}">Create a job</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('production_jobs.earnings') }}">Helper earnings &amp; payments</a>
   </div></section></div>
   {% endif %}
-  <div class="col-12 col-lg-4"><section class="card h-100"><div class="card-body p-4 d-flex flex-column">
-    <div class="og-page-eyebrow mb-2">Stock</div>
-    <h3 class="h4">Know what you have</h3>
+  <div class="col-12 col-lg-4"><section class="tvw-action-card h-100"><div class="d-flex flex-column h-100">
+    <h2 class="tvw-action-card-title">Shared inventory</h2>
     <p class="text-secondary">Check shared ingredient quantities and costs before planning your next mix or purchase.</p>
-    <a class="btn btn-outline-warning mt-auto" href="{{ url_for('library.index', view='inventory') }}">Open shared inventory</a>
-    <a class="mt-3" href="{{ url_for('library.index', view='reference') }}">Browse flavour catalogue</a>
+    <a class="tvw-action-card-btn tvw-action-card-btn--secondary" href="{{ url_for('library.index', view='inventory') }}">Open shared inventory</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('library.index', view='reference') }}">Browse flavour catalogue</a>
     {% if can_access_private_costs %}
-    <a class="mt-3" href="{{ url_for('supplier_prices.index') }}">Supplier prices</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('supplier_prices.index') }}">Supplier prices</a>
     {% if session.get('role') in ['Old Goat', 'Master'] %}
-    <a class="mt-3" href="{{ url_for('master_admin.console', tab='shopping') }}">Shopping list</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('master_admin.console', tab='shopping') }}">Shopping list</a>
     {% endif %}
     {% endif %}
   </div></section></div>
   {% if session.get('role') in ['Old Goat', 'Master', 'Foreman'] %}
-  <div class="col-12 col-lg-4"><section class="card h-100"><div class="card-body p-4 d-flex flex-column">
-    <div class="og-page-eyebrow mb-2">Sales</div>
-    <h3 class="h4">Bottles to business</h3>
+  <div class="col-12 col-lg-4"><section class="tvw-action-card h-100"><div class="d-flex flex-column h-100">
+    <h2 class="tvw-action-card-title">Sales</h2>
     <p class="text-secondary">Manage deliveries, consignment stock, customer balances and payments.</p>
-    <a class="btn btn-outline-warning mt-auto" href="{{ url_for('master_admin.sales_dashboard') }}">Open sales</a>
-    <a class="mt-3" href="{{ url_for('master_admin.sales_finished_goods') }}">Finished bottle stock</a>
+    <a class="tvw-action-card-btn tvw-action-card-btn--secondary" href="{{ url_for('master_admin.sales_dashboard') }}">Open sales</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('master_admin.sales_finished_goods') }}">Finished bottle stock</a>
   </div></section></div>
   {% endif %}
 </div>

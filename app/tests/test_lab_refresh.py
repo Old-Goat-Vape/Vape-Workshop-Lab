@@ -58,7 +58,8 @@ class LabRefreshTests(unittest.TestCase):
             session.update(user_id=2,role='Old Goat',username='Old Goat')
             page=BeautifulSoup(render_template('dashboard.html',stats={'total_items':5,'low_stock_count':0,'recent_mixes':30}),'html.parser')
             self.assertEqual(page.select_one('.lab-return-link')['href'],'/community')
-            self.assertIn('Back to TVW Calculator',page.get_text())
+            self.assertEqual(page.select_one('.lab-return-link')['aria-label'],'Back to TVW Calculator')
+            self.assertIn('Inventory',page.select_one('#tvwHeaderNav').get_text())
             self.assertIn('Recipe imports & prices',page.get_text())
         with self.client.session_transaction() as state:state.update(user_id=2,role='Old Goat',username='Old Goat')
         with patch('routes.master_admin_console.svc.get_console_summary',return_value={}),patch('routes.master_admin_console.svc.get_latest_open_stock_take_run',return_value=None),patch('routes.master_admin_console.svc.list_scraper_last_runs',return_value={}),patch('routes.master_admin_console.svc.scraper_health_report',return_value={}),patch('routes.master_admin_console.svc.get_scheduler_status',return_value={}):
@@ -73,6 +74,7 @@ class LabRefreshTests(unittest.TestCase):
         calculator = self.client.get(return_href)
         self.assertEqual(calculator.status_code, 200)
         self.assertIn(b'Welcome back, Old Goat', calculator.data)
+        self.assertIsNotNone(BeautifulSoup(calculator.data,'html.parser').select_one('#tvwAppHeader .tvw-brand'))
         with self.client.session_transaction() as state:
             state.clear()
             state.update(user_id=1, role='member', username='member1')
