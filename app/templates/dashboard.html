@@ -19,10 +19,10 @@
   </div></section></div>
   {% endif %}
   <div class="col-12 col-lg-4"><section class="tvw-action-card h-100"><div class="d-flex flex-column h-100">
-    <h2 class="tvw-action-card-title">Shared inventory</h2>
-    <p class="text-secondary">Check shared ingredient quantities and costs before planning your next mix or purchase.</p>
-    <a class="tvw-action-card-btn tvw-action-card-btn--secondary" href="{{ url_for('library.index', view='inventory') }}">Open shared inventory</a>
-    <a class="tvw-bench-text-link" href="{{ url_for('library.index', view='reference') }}">Browse flavour catalogue</a>
+    <h2 class="tvw-action-card-title">Catalogue and stock</h2>
+    <p class="text-secondary">Check supplier packs and prices, or open the quantities on your shelf.</p>
+    <a class="tvw-action-card-btn tvw-action-card-btn--secondary" href="{{ url_for('library.index', view='catalogue') }}">Browse supplier catalogue</a>
+    <a class="tvw-bench-text-link" href="{{ url_for('library.index', view='inventory') }}">Open shared inventory</a>
     {% if can_access_private_costs %}
     <a class="tvw-bench-text-link" href="{{ url_for('supplier_prices.index') }}">Supplier prices</a>
     {% if session.get('role') in ['Old Goat', 'Master'] %}

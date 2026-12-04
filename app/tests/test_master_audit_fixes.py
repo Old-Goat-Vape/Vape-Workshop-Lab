@@ -67,6 +67,42 @@ class MasterAuditTests(unittest.TestCase):
         with flask_app.app_context():
             self.assertIsNone(get_db().execute("SELECT id FROM flavor_reference WHERE name='Forbidden QA'").fetchone())
 
+    def test_inventory_shows_bulk_bases_and_explains_unrecorded_stock(self):
+        self.sign_in_master()
+        for category, label in (("Nicotine", b"nicotine"), ("Hardware", b"hardware")):
+            response = self.client.get(f"/library?view=inventory&cat={category}")
+            self.assertIn(b"No " + label + b" recorded in inventory yet.", response.data)
+            self.assertIn(b"Add from master reference", response.data)
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO global_stock (name, current_stock, unit) VALUES ('PG', 103.6, 'g')")
+            pg_ref = db.execute("SELECT id FROM flavor_reference WHERE name = 'PG' AND brand = 'BASE'").fetchone()[0]
+            db.commit()
+        self.assertIn(b"Bulk base stock", self.client.get("/library?view=inventory&cat=Base").data)
+        self.assertIn(b"Add PG or VG stock", self.client.get("/library?view=inventory&cat=Base").data)
+        self.assertEqual(self.client.post(f"/library/quick-add/{pg_ref}", data={"size": "50"}).status_code, 200)
+        with flask_app.app_context():
+            lots = production._shared_stock_lots(get_db(), production.ING_PG, None)
+            self.assertAlmostEqual(sum(lot["available"] for lot in lots), 150)
+
+    def test_explicit_catalogue_stock_reopens_one_empty_item(self):
+        self.sign_in_master()
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO flavor_reference (id, brand, name, category) VALUES (801, 'QA', '30 ml bottles', 'Hardware')")
+            db.executemany("INSERT INTO library_items (reference_id, current_stock, unit, status) VALUES (801, ?, 'unit', 'Empty')",
+                           [(0,), (0,)])
+            db.commit()
+        for invalid in ("", "NaN", "3.5"):
+            self.assertEqual(self.client.post("/library/quick-add/801", data={"size": invalid}).status_code, 400)
+        self.assertEqual(self.client.post("/library/quick-add/801", data={"size": "24"}).status_code, 200)
+        self.assertIn(b"24.0 unit", self.client.get("/library?view=inventory&cat=Hardware").data)
+        with flask_app.app_context():
+            rows = get_db().execute(
+                "SELECT current_stock, status FROM library_items WHERE reference_id = 801 ORDER BY id"
+            ).fetchall()
+            self.assertEqual([tuple(row) for row in rows], [(24, "In Use"), (0, "Empty")])
+
     def test_classification_preview_json_does_not_write(self):
         self.sign_in_master()
         with flask_app.app_context():
