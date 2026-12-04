@@ -13,98 +13,7 @@
 </head>
 <body data-bs-theme="dark" class="{% block body_class %}{% endblock %}">
     <a class="tvw-skip-link" href="#mainContent">Skip to content</a>
-    {% if session.get('user_id') %}
-    {% set ep = request.endpoint or '' %}
-    {% set nav_home_active = ep == 'tvw_community.community_feed' %}
-    {% set nav_recipes_active = ep in [
-      'tvw_recipes.tvw_recipe_library',
-      'tvw_recipes.tvw_recipe_detail',
-      'tvw_recipes.tvw_recipe_new',
-      'tvw_recipes.tvw_recipe_mix_logs'
-    ] %}
-    {% set nav_mix_active = ep in [
-      'tvw_recipes.tvw_my_mixes',
-      'tvw_recipes.tvw_guided_mix_session',
-      'tvw_recipes.tvw_guided_mix_start',
-      'tvw_recipes.tvw_guided_mix_index'
-    ] %}
-    {% set nav_flavours_active = ep in [
-      'tvw_recipes.tvw_flavours',
-      'tvw_recipes.tvw_flavour_detail',
-      'tvw_recipes.tvw_stash',
-      'tvw_recipes.tvw_what_can_i_make'
-    ] %}
-    <header class="tvw-app-header" id="tvwAppHeader">
-        <div class="tvw-shell tvw-header-inner">
-            <a class="tvw-brand" href="{{ url_for('tvw_community.community_feed') }}">The Vape Workshop</a>
-            <div class="tvw-header-shortcuts">
-                <a class="tvw-nav-link tvw-header-forum" href="{{ tvw_forum_url }}" aria-label="The Vape Workshop forum">Forum</a>
-                {% set unread = unread_notification_count|default(0) %}
-                <a class="tvw-nav-link tvw-header-inbox{% if ep == 'tvw_community.notifications' %} is-active{% endif %}"
-                   href="{{ url_for('tvw_community.notifications') }}"
-                   aria-label="Notifications{% if unread %}, {{ unread }} unread{% endif %}"
-                   title="Notifications"{% if ep == 'tvw_community.notifications' %} aria-current="page"{% endif %}>
-                    <span aria-hidden="true">🔔</span>
-                    {% if unread %}<span class="badge rounded-pill text-bg-warning tvw-inbox-count" aria-hidden="true">{{ '99+' if unread > 99 else unread }}</span>{% endif %}
-                </a>
-                <button type="button"
-                        class="tvw-nav-toggle"
-                        id="tvwNavToggle"
-                        aria-expanded="false"
-                        aria-controls="tvwHeaderNav tvwHeaderActions">
-                    Menu
-                </button>
-            </div>
-            <nav class="tvw-header-nav" id="tvwHeaderNav" aria-label="Main navigation">
-                <a class="tvw-nav-link{% if nav_home_active %} is-active{% endif %}"
-                   href="{{ url_for('tvw_community.community_feed') }}"
-                   {% if nav_home_active %}aria-current="page"{% endif %}>Home</a>
-                <a class="tvw-nav-link{% if nav_recipes_active %} is-active{% endif %}"
-                   href="{{ url_for('tvw_recipes.tvw_recipe_library') }}"
-                   {% if nav_recipes_active %}aria-current="page"{% endif %}>Recipes</a>
-                <a class="tvw-nav-link{% if nav_mix_active %} is-active{% endif %}"
-                   href="{{ url_for('tvw_recipes.tvw_my_mixes') }}"
-                   {% if nav_mix_active %}aria-current="page"{% endif %}>My mixes</a>
-                <a class="tvw-nav-link{% if nav_flavours_active %} is-active{% endif %}"
-                   href="{{ library_return|default(url_for('tvw_recipes.tvw_flavours'),true) }}"
-                   {% if nav_flavours_active %}aria-current="page"{% endif %}>Flavours</a>
-            </nav>
-            <div class="tvw-header-actions" id="tvwHeaderActions">
-                {% if ep != 'tvw_recipes.tvw_recipe_library' %}
-                <form class="tvw-header-search" method="get" action="{{ url_for('tvw_recipes.tvw_recipe_library') }}" role="search">
-                    <label class="visually-hidden" for="tvwHeaderSearch">Search recipes</label>
-                    <input type="search" id="tvwHeaderSearch" name="search" placeholder="Search recipes" autocomplete="off">
-                    <button type="submit">Search</button>
-                </form>
-                {% endif %}
-                <details class="tvw-user-menu">
-                    <summary>{{ user.username if user else 'Account' }}</summary>
-                    <div class="tvw-user-menu-panel">
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_recipe_library', mine=1) }}">My recipes</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.sensory_lab_preview') }}">Sensory Lab preview · BETA</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_stash') }}">My stash</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_shopping_list') }}">My shopping list</a>
-                        {% if session.get('role')=='Old Goat' %}<a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_flavour_review_imports') }}">Review imports</a>{% endif %}
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.first_mix') }}">Your first mix guide</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_what_can_i_make') }}">What can I make</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_my_mixes') }}">My mixes</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.mixer_stats') }}">My Mixer Stats</a>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_steeping_shelf') }}">My steeping shelf{% if steeping_reminders %} · {{ steeping_reminders }} due{% endif %}</a>
-                        {% if can_access_tvw_admin %}
-                        <div class="tvw-user-menu-divider" role="presentation"></div>
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_admin.dashboard') }}">Admin</a>
-                        {% endif %}
-                        {% if can_access_lab_bridge %}
-                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.bridge_to_lab') }}">Lab access</a>
-                        {% endif %}
-                        <div class="tvw-user-menu-divider" role="presentation"></div>
-                        <a class="tvw-user-menu-link is-danger" href="{{ url_for('auth.logout') }}">Logout</a>
-                    </div>
-                </details>
-            </div>
-        </div>
-    </header>
-    {% endif %}
+    {% include "partials/tvw_app_header.html" %}
     <main id="mainContent" class="tvw-main min-vh-100 d-flex flex-column py-4">
         <div class="tvw-shell">
             {% if pending_sensory_suggestions %}
@@ -141,17 +50,7 @@
         </div>
     </main>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script>
-      (function () {
-        var header = document.getElementById("tvwAppHeader");
-        var toggle = document.getElementById("tvwNavToggle");
-        if (!header || !toggle) return;
-        toggle.addEventListener("click", function () {
-          var open = header.classList.toggle("is-nav-open");
-          toggle.setAttribute("aria-expanded", open ? "true" : "false");
-        });
-      })();
-    </script>
+    {% include "partials/tvw_app_header_script.html" %}
     {% block scripts %}{% endblock %}
 </body>
 </html>

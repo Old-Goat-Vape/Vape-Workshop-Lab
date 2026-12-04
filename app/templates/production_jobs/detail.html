@@ -2,9 +2,36 @@
 {% block title %}{{ job.name }} · Production Job{% endblock %}
 {% block content %}
 <style>
-  .pj-tab { color:#aaa; border-bottom:2px solid transparent; }
-  .pj-tab.active { color:#5ec8d8; border-bottom-color:#5ec8d8; }
-  .pj-board { background:#121212; border:1px solid #2a2a2a; border-radius:10px; }
+  .pj-job-header { padding: clamp(1rem, 3vw, 2rem); background:var(--tvw-bg-card); border:1px solid var(--tvw-border-subtle); border-radius:var(--tvw-radius-card); }
+  .pj-job-header h1 { font-size:clamp(1.55rem, 4vw, 2.45rem); overflow-wrap:anywhere; }
+  .pj-nav { padding-block:.35rem; border-bottom:1px solid #343434; }
+  .pj-tab { color:var(--tvw-text-secondary); border-radius:var(--tvw-radius-control); padding:.55rem .8rem; }
+  .pj-tab:hover, .pj-tab:focus-visible { color:var(--tvw-text-primary); background:var(--tvw-bg-card-hover); }
+  .pj-tab.active { color:var(--tvw-accent-orange); background:rgba(255,152,0,.12); }
+  .pj-board { background:var(--tvw-bg-card); border:1px solid var(--tvw-border-subtle); border-radius:var(--tvw-radius-card); }
+  .pj-overview, .pj-overview__actions, .pj-overview__summary { display:grid; align-content:start; gap:1rem; min-width:0; }
+  .pj-overview { margin-bottom:1rem; }
+  .pj-overview #job-quote-estimate { margin-bottom:0!important; }
+  .pj-steeping-card { border-inline-start:3px solid var(--tvw-accent-orange); }
+  .pj-check-row { padding:.8rem; margin-block:.65rem; background:var(--tvw-bg-header); border-radius:var(--tvw-radius-control); }
+  .pj-check-row form .btn { min-height:40px; }
+  .pj-order-items { border-block:1px solid #333; }
+  .pj-order-items li { display:flex; gap:.85rem; align-items:center; padding:.8rem 0; }
+  .pj-order-items li + li { border-top:1px solid #303030; }
+  .pj-quantity { flex:none; min-width:3.25rem; padding:.4rem .55rem; border-radius:.45rem; background:#332816; color:#ffcf65; text-align:center; font-weight:700; }
+  .pj-quantity span { padding-inline-start:.2rem; }
+  .pj-progress { height:.45rem; background:#333; }
+  .pj-progress-stats, .pj-recorded-stats { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr)); }
+  .pj-progress-stats dt, .pj-recorded-stats dt { font-size:.875rem; font-weight:500; color:#bbb; }
+  .pj-progress-stats dd, .pj-recorded-stats dd { margin:0; font-weight:700; font-variant-numeric:tabular-nums; }
+  .pj-progress-stats dd { font-size:1.4rem; }
+  .pj-progress-stats dd span { font-size:.85rem; font-weight:500; color:#bbb; }
+  .pj-support { padding:.85rem 1rem; }
+  .pj-support summary { font-weight:600; }
+  .pj-support[open] summary { margin-bottom:.85rem; }
+  @media (min-width:992px) {
+    .pj-overview--split { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); }
+  }
   .pj-stat { font-size:1.6rem; font-weight:700; line-height:1.1; }
   .pj-stat-label { font-size:.75rem; letter-spacing:.04em; text-transform:uppercase; color:#888; }
   .pj-recipe-card { border:1px solid #333; border-radius:10px; background:#151515; }
@@ -14,13 +41,13 @@
   .stock-excess { color:#5ec8d8; }
 </style>
 
-<div class="d-flex flex-column flex-lg-row justify-content-between gap-3 mb-3">
+<header class="pj-job-header d-flex flex-column flex-md-row justify-content-between gap-3 mb-3">
   <div>
     <a href="{{ url_for('production_jobs.index') }}" class="small text-secondary text-decoration-none">← Production Jobs</a>
-    <h1 class="h3 mb-1 mt-1">{{ job.name }}</h1>
+    <h1 class="mb-2 mt-1">{{ job.name }}</h1>
     <div class="d-flex flex-wrap gap-2 align-items-center">
-      <span class="badge {% if job.status == 'complete' %}text-bg-success{% elif job.status == 'in_production' %}text-bg-info{% elif job.status == 'cancelled' %}text-bg-secondary{% else %}text-bg-warning text-dark{% endif %}">{{ job.status }}</span>
-      <span class="small text-secondary">{{ job.job_type }}{% if job.reference_label %} · {{ job.reference_label }}{% endif %}</span>
+      <span class="badge {% if job.status == 'complete' %}text-bg-success{% elif job.status == 'in_production' %}text-bg-info{% elif job.status == 'cancelled' %}text-bg-secondary{% else %}text-bg-warning text-dark{% endif %}">{{ job.status|replace('_', ' ')|capitalize }}</span>
+      <span class="small text-secondary">{{ job.job_type|replace('_', ' ')|capitalize }}{% if job.reference_label %} · {{ job.reference_label }}{% endif %}</span>
     </div>
   </div>
   {% if can_manage %}
@@ -29,29 +56,32 @@
       <label class="form-label small text-secondary mb-1" for="status">Status</label>
       <select class="form-select form-select-sm bg-black border-secondary" name="status" id="status">
         {% for s in job_statuses %}
-        <option value="{{ s }}" {% if s == job.status %}selected{% endif %}>{{ s }}</option>
+        <option value="{{ s }}" {% if s == job.status %}selected{% endif %}>{{ s|replace('_', ' ')|capitalize }}</option>
         {% endfor %}
       </select>
     </div>
-    <button class="btn btn-sm btn-outline-warning" type="submit">Update</button>
+    <button class="btn btn-sm btn-outline-secondary" type="submit">Update status</button>
   </form>
   {% endif %}
-</div>
+</header>
 
-<ul class="nav gap-3 mb-4 border-bottom border-secondary pb-2 flex-wrap">
+<ul class="nav pj-nav gap-2 mb-4 flex-wrap" aria-label="Job sections">
   {% for t, label in [('overview','Overview'),('recipes','Recipes'),('production','Production'),('ingredients','Ingredients'),('costs','Costs'),('pay','Production Pay')] %}
   {% if t != 'costs' or can_compare_suppliers %}
   <li class="nav-item">
-    <a class="nav-link px-0 pj-tab {% if tab == t %}active{% endif %}" href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind, **(quote_inputs if t in ['overview', 'costs'] else {})) }}">{{ label }}</a>
+    <a class="nav-link pj-tab {% if tab == t %}active{% endif %}"{% if tab == t %} aria-current="page"{% endif %} href="{{ url_for('production_jobs.detail', job_id=job.id, tab=t, nicotine_kind=nicotine_kind, **(quote_inputs if t in ['overview', 'costs'] else {})) }}">{{ label }}</a>
   </li>
   {% endif %}
   {% endfor %}
 </ul>
 
-{% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+{% set quote_card %}
+  {% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+{% endset %}
+{% set steeping_card %}
 {% if tab == 'overview' and job.status != 'cancelled' %}
-  {% if steeping_status.latest_due or steeping_status.missing or (production_mixed and steeping_status.has_completed_batches) %}
-  <section class="pj-board p-3 mb-3" aria-labelledby="job-steeping-heading">
+  {% if steeping_status.latest_due or steeping_status.missing or steeping_status.checks_due or (production_mixed and steeping_status.has_completed_batches) %}
+  <section class="pj-board pj-work-card pj-steeping-card p-3 p-md-4" aria-labelledby="job-steeping-heading">
     <h2 class="h6 mb-2" id="job-steeping-heading">Steeping and handover</h2>
     {% if steeping_status.latest_due %}
     <p class="mb-1 text-warning">Latest batch finishes steeping on {{ steeping_status.latest_due }} SAST.</p>
@@ -60,8 +90,8 @@
     <p class="mb-1 text-warning">Steep time needed for {{ steeping_status.missing }} {{ 'batch' if steeping_status.missing == 1 else 'batches' }}.</p>
     {% endif %}
     {% for batch in steeping_status.checks_due %}
-    <div class="mb-2">
-      <p class="mb-1 fw-semibold">Ready for a final check · {{ batch.recipe_name }} · {{ '%g'|format(batch.completed_bottles) }} bottles</p>
+    <div class="pj-check-row">
+      <p class="mb-2 fw-semibold">Ready for a final check · {{ batch.recipe_name }} · {{ '%g'|format(batch.completed_bottles) }} bottles</p>
       {% if can_manage %}
       <form method="post" class="d-flex flex-wrap gap-2" action="{{ url_for('production_jobs.batch_final_check', job_id=job.id, batch_id=batch.id) }}">
         <input type="hidden" name="token" value="{{ session.job_order_token }}">
@@ -78,8 +108,10 @@
   </section>
   {% endif %}
 {% endif %}
+{% endset %}
+{% set customer_order_card %}
 {% if quote_actions %}
-<section class="pj-board p-3 p-md-4 mb-4" id="customer-order" aria-labelledby="customer-order-heading">
+<section class="pj-board pj-work-card p-3 p-md-4" id="customer-order" aria-labelledby="customer-order-heading">
   <h2 class="h5 mb-3" id="customer-order-heading">Customer order</h2>
   {% if job.revenue_mode == 'actual' %}
   <p class="mb-0">Sale recorded · R{{ '{:,.2f}'.format(job.revenue_amount) }}</p>
@@ -88,10 +120,14 @@
   {% elif not recipes %}
   <a class="btn btn-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='recipes') }}">Add bottles</a>
   {% else %}
-    <ul class="list-unstyled mb-2">
+    <ul class="list-unstyled pj-order-items mb-3">
       {% for item in recipes %}
-      <li>{{ item.target_bottle_count }} × {{ item.recipe_name }} · {{ '%g'|format(item.target_bottle_size_ml) }} ml
-        <span class="small text-secondary">· {{ '%g'|format(item.completed_bottles) }} finished · {{ '%g'|format(item.bottles_to_start) }} to start</span>
+      <li>
+        <span class="pj-quantity">{{ item.target_bottle_count }}<span aria-hidden="true">×</span></span>
+        <div>
+          <div class="fw-semibold">{{ item.recipe_name }}</div>
+          <div class="small text-secondary">{{ '%g'|format(item.target_bottle_size_ml) }} ml · {{ '%g'|format(item.completed_bottles) }} mixed · {{ '%g'|format(item.bottles_to_start) }} to start</div>
+        </div>
       </li>
       {% endfor %}
     </ul>
@@ -133,42 +169,54 @@
   {% endif %}
 </section>
 {% endif %}
-{% if can_compare_suppliers %}
-<div class="d-flex flex-wrap gap-2 mb-3">
-  <a class="btn btn-outline-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='compare-suppliers') }}">Compare supplier prices</a>
-</div>
-{% endif %}
+{% endset %}
 
 {% if tab == 'overview' %}
-<section class="pj-board p-3 p-md-4 mb-4">
-  <div class="row g-3 mb-3">
-    <div class="col-6 col-md-3"><div class="pj-stat-label">Required</div><div class="pj-stat">{{ '%.0f'|format(overview.target_bottles) }}</div><div class="small text-secondary">bottles</div></div>
-    <div class="col-6 col-md-3"><div class="pj-stat-label">Complete</div><div class="pj-stat text-success">{{ '%.0f'|format(overview.completed_bottles) }}</div></div>
-    <div class="col-6 col-md-3"><div class="pj-stat-label">In progress</div><div class="pj-stat" style="color:#5ec8d8;">{{ '%.0f'|format(overview.in_progress_ml) }}</div><div class="small text-secondary">ml open</div></div>
-    <div class="col-6 col-md-3"><div class="pj-stat-label">Remaining</div><div class="pj-stat text-warning">{{ '%.0f'|format(overview.remaining_bottles) }}</div></div>
+<div class="pj-overview{% if customer_order_card|trim or steeping_card|trim %} pj-overview--split{% endif %}">
+  {% if customer_order_card|trim or steeping_card|trim %}
+  <div class="pj-overview__actions">
+    {{ steeping_card }}
+    {{ customer_order_card }}
   </div>
-  <div class="d-flex justify-content-between small mb-1">
-    <span>{{ '%.0f'|format(overview.progress_pct) }}% complete</span>
-    <span class="text-secondary">{{ '%.0f'|format(overview.completed_ml) }} / {{ '%.0f'|format(overview.target_total_ml) }} ml</span>
-  </div>
-  <div class="progress mb-2" style="height:12px; background:#222;">
-    <div class="progress-bar bg-success" style="width: {{ overview.progress_bar_pct }}%;"></div>
-  </div>
-  {% if overview.over_ml > 0 %}
-  <div class="small text-info">Overproduction: {{ '%.0f'|format(overview.over_ml) }} ml / {{ '%.1f'|format(overview.over_bottles) }} bottles</div>
   {% endif %}
-</section>
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Progress</div><div class="fw-semibold">{{ '%.0f'|format(overview.progress_pct) }}%</div></div></div>
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Ingredients</div><div class="fw-semibold {% if overview.ingredient_readiness == 'ready' %}text-success{% elif overview.ingredient_readiness == 'short' %}text-warning{% else %}text-secondary{% endif %}">{{ overview.ingredient_readiness }}</div></div></div>
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Pay owed</div><div class="fw-semibold text-warning">R{{ '%.0f'|format(overview.production_pay_owed) }}</div></div></div>
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Purchase spend</div><div class="fw-semibold">R{{ '%.0f'|format(overview.purchase_spend) }}</div></div></div>
-  <div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Revenue</div><div class="fw-semibold" style="color:#5ec8d8;">R{{ '%.0f'|format(overview.revenue) }}</div></div></div>
-  {% if financials %}<div class="col-6 col-lg-2"><div class="pj-board p-3 h-100"><div class="pj-stat-label">Costs recorded</div><div class="fw-semibold">R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</div></div></div>{% endif %}
+  <div class="pj-overview__summary">
+    <section class="pj-board pj-work-card p-3 p-md-4" aria-labelledby="job-progress-heading">
+      {% set bottle_progress = [100, 100 * overview.completed_bottles / overview.target_bottles]|min if overview.target_bottles else 0 %}
+      <div class="d-flex justify-content-between align-items-baseline gap-2 mb-3">
+        <h2 class="h5 mb-0" id="job-progress-heading">Production progress</h2>
+        <span class="small text-secondary">{{ '%.0f'|format(bottle_progress) }}% mixed</span>
+      </div>
+      <div class="progress pj-progress mb-3" role="progressbar" aria-label="Bottles mixed"
+           aria-valuenow="{{ '%.0f'|format(bottle_progress) }}" aria-valuemin="0" aria-valuemax="100">
+        <div class="progress-bar bg-warning" style="width: {{ bottle_progress }}%;"></div>
+      </div>
+      <dl class="pj-progress-stats mb-0">
+        <div><dt>Mixed</dt><dd>{{ '%g'|format(overview.completed_bottles) }} <span>of {{ '%g'|format(overview.target_bottles) }}</span></dd></div>
+        <div><dt>In open batches</dt><dd>{{ '%g'|format(overview.in_progress_ml) }} <span>ml</span></dd></div>
+        <div><dt>Bottles to start</dt><dd>{{ '%g'|format(recipes|sum(attribute='bottles_to_start')) }}</dd></div>
+      </dl>
+      {% if overview.over_ml > 0 %}
+      <p class="small text-info mb-0 mt-2">Overproduction · {{ '%g'|format(overview.over_ml) }} ml</p>
+      {% endif %}
+    </section>
+    {{ quote_card }}
+  </div>
 </div>
+
+<details class="pj-board pj-support mb-3">
+  <summary>{{ 'Recorded costs and job details' if financials else 'Job details' }}</summary>
+  <dl class="pj-recorded-stats mb-0">
+    <div><dt>Ingredients</dt><dd>{{ overview.ingredient_readiness|replace('_', ' ')|capitalize }}</dd></div>
+    <div><dt>Pay owed</dt><dd>R{{ '%.0f'|format(overview.production_pay_owed) }}</dd></div>
+    <div><dt>Purchase spend</dt><dd>R{{ '%.0f'|format(overview.purchase_spend) }}</dd></div>
+    <div><dt>Revenue</dt><dd>R{{ '%.0f'|format(overview.revenue) }}</dd></div>
+    {% if financials %}<div><dt>Costs recorded</dt><dd>R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</dd></div>{% endif %}
+  </dl>
+</details>
 {% if can_compare_suppliers %}
-<section class="pj-board p-3 p-md-4 mb-4" aria-labelledby="job-buying-summary">
-  <h2 class="h5" id="job-buying-summary">Buying at a glance</h2>
+<details class="pj-board pj-support mb-4">
+  <summary id="job-buying-summary">Buying at a glance</summary>
+  <a class="link-warning d-inline-block mb-3" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='compare-suppliers') }}">Compare supplier prices</a>
   <div class="row g-3">
     <div class="col-lg-5">
       <h3 class="h6">Supplier quote coverage</h3>
@@ -203,7 +251,12 @@
       {% endif %}
     </div>
   </div>
-</section>
+</details>
+{% endif %}
+{% else %}
+{{ quote_card }}
+{% if can_compare_suppliers and tab != 'ingredients' %}
+<a class="btn btn-outline-warning mb-3" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='compare-suppliers') }}">Compare supplier prices</a>
 {% endif %}
 {% endif %}
 

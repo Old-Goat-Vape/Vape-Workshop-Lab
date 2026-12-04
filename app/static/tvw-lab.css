@@ -1,0 +1,73 @@
+.tvw-lab {
+  --text-main: var(--tvw-text-primary);
+  --text-muted: var(--tvw-text-muted);
+  --border-color: var(--tvw-border-subtle);
+  --card-bg: var(--tvw-bg-card);
+  --radius-plate: var(--tvw-radius-control);
+  --bs-secondary-color: var(--tvw-text-secondary);
+}
+
+.tvw-lab-label {
+  margin-inline-start: .3rem;
+  font-size: .75em;
+  color: var(--tvw-accent-orange);
+}
+
+.tvw-lab .card {
+  background: var(--tvw-bg-card) !important;
+  border-color: var(--tvw-border-subtle) !important;
+  border-radius: var(--tvw-radius-card) !important;
+  box-shadow: none !important;
+}
+
+.tvw-lab .text-secondary {
+  color: var(--tvw-text-muted) !important;
+}
+
+.tvw-lab .btn {
+  font-family: inherit;
+  letter-spacing: normal;
+}
+
+.tvw-lab .btn-warning,
+.tvw-lab .btn-primary {
+  background: var(--tvw-accent-orange) !important;
+  border-color: var(--tvw-accent-orange) !important;
+  color: var(--tvw-bg-page) !important;
+  box-shadow: none !important;
+}
+
+.tvw-lab .btn-warning:hover,
+.tvw-lab .btn-primary:hover {
+  background: var(--tvw-accent-orange-hover) !important;
+}
+
+.tvw-lab .form-control,
+.tvw-lab .form-select {
+  background: var(--tvw-bg-header) !important;
+  border-color: var(--tvw-border-subtle) !important;
+  box-shadow: none;
+}
+
+.tvw-lab .btn:focus-visible,
+.tvw-lab .form-control:focus,
+.tvw-lab .form-select:focus {
+  box-shadow: var(--tvw-focus-ring) !important;
+}
+
+.tvw-lab .table-responsive {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.tvw-lab .tvw-action-card .tvw-bench-text-link {
+  align-self: flex-start;
+  margin-top: .35rem;
+}
+
+@media (max-width: 479px) {
+  .tvw-lab .tvw-header-inner { column-gap: .4rem; }
+  .tvw-lab .tvw-brand { font-size: 1rem; }
+  .tvw-lab .tvw-header-forum,
+  .tvw-lab .tvw-nav-toggle { padding-inline: .55rem; font-size: .95rem; }
+}

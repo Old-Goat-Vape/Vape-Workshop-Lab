@@ -1,0 +1,121 @@
+    {% if session.get('user_id') %}
+    {% set ep = request.endpoint or '' %}
+    {% set nav_home_active = ep == 'tvw_community.community_feed' %}
+    {% set nav_recipes_active = ep in [
+      'tvw_recipes.tvw_recipe_library',
+      'tvw_recipes.tvw_recipe_detail',
+      'tvw_recipes.tvw_recipe_new',
+      'tvw_recipes.tvw_recipe_mix_logs'
+    ] %}
+    {% set nav_mix_active = ep in [
+      'tvw_recipes.tvw_my_mixes',
+      'tvw_recipes.tvw_guided_mix_session',
+      'tvw_recipes.tvw_guided_mix_start',
+      'tvw_recipes.tvw_guided_mix_index'
+    ] %}
+    {% set nav_flavours_active = ep in [
+      'tvw_recipes.tvw_flavours',
+      'tvw_recipes.tvw_flavour_detail',
+      'tvw_recipes.tvw_stash',
+      'tvw_recipes.tvw_what_can_i_make'
+    ] %}
+    {% set lab_header = tvw_header_is_lab|default(false) %}
+    <header class="tvw-app-header" id="tvwAppHeader">
+        <div class="tvw-shell tvw-header-inner">
+            <a class="tvw-brand" href="{{ url_for('dashboard_index' if lab_header else 'tvw_community.community_feed') }}">The Vape Workshop{% if lab_header %} <span class="tvw-lab-label">Lab</span>{% endif %}</a>
+            <div class="tvw-header-shortcuts">
+                {% if lab_header %}
+                <a class="tvw-nav-link tvw-header-forum lab-return-link" href="{{ url_for('tvw_community.community_feed') }}" aria-label="Back to TVW Calculator">Calculator</a>
+                {% else %}
+                <a class="tvw-nav-link tvw-header-forum" href="{{ tvw_forum_url }}" aria-label="The Vape Workshop forum">Forum</a>
+                {% set unread = unread_notification_count|default(0) %}
+                <a class="tvw-nav-link tvw-header-inbox{% if ep == 'tvw_community.notifications' %} is-active{% endif %}"
+                   href="{{ url_for('tvw_community.notifications') }}"
+                   aria-label="Notifications{% if unread %}, {{ unread }} unread{% endif %}"
+                   title="Notifications"{% if ep == 'tvw_community.notifications' %} aria-current="page"{% endif %}>
+                    <span aria-hidden="true">🔔</span>
+                    {% if unread %}<span class="badge rounded-pill text-bg-warning tvw-inbox-count" aria-hidden="true">{{ '99+' if unread > 99 else unread }}</span>{% endif %}
+                </a>
+                {% endif %}
+                <button type="button"
+                        class="tvw-nav-toggle"
+                        id="tvwNavToggle"
+                        aria-expanded="false"
+                        aria-controls="tvwHeaderNav tvwHeaderActions">
+                    Menu
+                </button>
+            </div>
+            <nav class="tvw-header-nav" id="tvwHeaderNav" aria-label="Main navigation">
+                {% if lab_header %}
+                {% set lab_links = [('dashboard_index', 'Overview', ep == 'dashboard_index')] %}
+                {% if lab_bridge_enabled and can_access_production_jobs %}
+                {% set lab_links = lab_links + [('production_jobs.index', 'Production jobs', ep.startswith('production_jobs.') and ep != 'production_jobs.earnings')] %}
+                {% endif %}
+                {% for endpoint, label, active in lab_links %}
+                <a class="tvw-nav-link{% if active %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+                {% set inventory_active = ep == 'library.index' and request.args.get('view') == 'inventory' %}
+                <a class="tvw-nav-link{% if inventory_active %} is-active{% endif %}" href="{{ url_for('library.index', view='inventory') }}"{% if inventory_active %} aria-current="page"{% endif %}>Inventory</a>
+                {% else %}
+                <a class="tvw-nav-link{% if nav_home_active %} is-active{% endif %}"
+                   href="{{ url_for('tvw_community.community_feed') }}"
+                   {% if nav_home_active %}aria-current="page"{% endif %}>Home</a>
+                <a class="tvw-nav-link{% if nav_recipes_active %} is-active{% endif %}"
+                   href="{{ url_for('tvw_recipes.tvw_recipe_library') }}"
+                   {% if nav_recipes_active %}aria-current="page"{% endif %}>Recipes</a>
+                <a class="tvw-nav-link{% if nav_mix_active %} is-active{% endif %}"
+                   href="{{ url_for('tvw_recipes.tvw_my_mixes') }}"
+                   {% if nav_mix_active %}aria-current="page"{% endif %}>My mixes</a>
+                <a class="tvw-nav-link{% if nav_flavours_active %} is-active{% endif %}"
+                   href="{{ library_return|default(url_for('tvw_recipes.tvw_flavours'),true) }}"
+                   {% if nav_flavours_active %}aria-current="page"{% endif %}>Flavours</a>
+                {% endif %}
+            </nav>
+            <div class="tvw-header-actions" id="tvwHeaderActions">
+                {% if not lab_header and ep != 'tvw_recipes.tvw_recipe_library' %}
+                <form class="tvw-header-search" method="get" action="{{ url_for('tvw_recipes.tvw_recipe_library') }}" role="search">
+                    <label class="visually-hidden" for="tvwHeaderSearch">Search recipes</label>
+                    <input type="search" id="tvwHeaderSearch" name="search" placeholder="Search recipes" autocomplete="off">
+                    <button type="submit">Search</button>
+                </form>
+                {% endif %}
+                <details class="tvw-user-menu">
+                    <summary>{{ session.get('username', 'Account') if lab_header else (user.username if user else 'Account') }}</summary>
+                    <div class="tvw-user-menu-panel">
+                        {% if lab_header %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('recipes.library') }}">Recipe library</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('library.index', view='reference') }}">Flavour catalogue</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('mix.history') }}">Batch history</a>
+                        {% if lab_bridge_enabled and can_access_production_jobs %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('production_jobs.earnings') }}">Production earnings</a>
+                        {% endif %}
+                        {% if session.get('role') in ['Old Goat', 'Master'] %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('master_admin.console') }}">Lab tools</a>
+                        {% endif %}
+                        {% else %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_recipe_library', mine=1) }}">My recipes</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.sensory_lab_preview') }}">Sensory Lab preview · BETA</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_stash') }}">My stash</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_shopping_list') }}">My shopping list</a>
+                        {% if session.get('role')=='Old Goat' %}<a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_flavour_review_imports') }}">Review imports</a>{% endif %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.first_mix') }}">Your first mix guide</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_what_can_i_make') }}">What can I make</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_my_mixes') }}">My mixes</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.mixer_stats') }}">My Mixer Stats</a>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_recipes.tvw_steeping_shelf') }}">My steeping shelf{% if steeping_reminders %} · {{ steeping_reminders }} due{% endif %}</a>
+                        {% if can_access_tvw_admin %}
+                        <div class="tvw-user-menu-divider" role="presentation"></div>
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_admin.dashboard') }}">Admin</a>
+                        {% endif %}
+                        {% if can_access_lab_bridge %}
+                        <a class="tvw-user-menu-link" href="{{ url_for('tvw_community.bridge_to_lab') }}">Lab access</a>
+                        {% endif %}
+                        {% endif %}
+                        <div class="tvw-user-menu-divider" role="presentation"></div>
+                        <a class="tvw-user-menu-link is-danger" href="{{ url_for('auth.logout') }}">Logout</a>
+                    </div>
+                </details>
+            </div>
+        </div>
+    </header>
+    {% endif %}

@@ -1,0 +1,11 @@
+    <script>
+      (function () {
+        var header = document.getElementById("tvwAppHeader");
+        var toggle = document.getElementById("tvwNavToggle");
+        if (!header || !toggle) return;
+        toggle.addEventListener("click", function () {
+          var open = header.classList.toggle("is-nav-open");
+          toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        });
+      })();
+    </script>
