@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from app import app as flask_app
 from db import get_db
 from migrations import run_startup_migrations
-from services import guided_mix_session_service, production_job_finance_service as finance
+from services import guided_mix_session_service, job_quote_estimate, production_job_finance_service as finance
 from services import production_job_service as pjs
 from services import production_pay_service as pay
 from utils.auth import (
@@ -231,6 +231,13 @@ class ProductionJobsPhase2Tests(unittest.TestCase):
             self.assertEqual(pjs.get_job(job_id)["revenue_mode"], "none")
             batch = pjs.start_job_linked_mix(job_recipe_id=recipe_id, operator_user_id=2, bottle_count=7)
             pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])
+        self.assertNotIn(b'id="record-quoted-sale"', self.client.get(path).data)
+        self.client.post(quote["action"], data={**fields, "action": "sale"})
+        with flask_app.app_context():
+            self.assertEqual(pjs.get_job(job_id)["revenue_mode"], "none")
+            db = get_db()
+            db.execute("UPDATE batch_steeping SET steep_days = 0 WHERE session_id = ?", (batch["mix_session_id"],))
+            db.commit()
         page = BeautifulSoup(self.client.get(path).data, "html.parser")
         sale = page.select_one("#record-quoted-sale")
         fields = {field["name"]: field["value"] for field in sale.select("input")}
@@ -241,6 +248,37 @@ class ProductionJobsPhase2Tests(unittest.TestCase):
         with flask_app.app_context():
             self.assertEqual(pjs.get_job(job_id)["status"], "complete")
             self.assertEqual(pjs.get_job(job_id)["revenue_amount"], 1540)
+        sold = self.client.get(path).data
+        self.assertIn(b"Sale recorded", sold)
+        self.assertNotIn(b"Order ready to hand over", sold)
+
+    def test_job_uses_shared_stock_and_costs_only_the_quantity_consumed(self):
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO library_items (reference_id, current_stock, cost_per_unit) VALUES (101, 10, 2)")
+            job_id, recipe_id = self._trinidad(size=30, count=7)
+            row = next(row for row in pjs.list_job_inventory(job_id) if row["ingredient_id"] == 101)
+            self.assertEqual(row["shelf_ml"], 10)
+            self.assertAlmostEqual(row["still_to_buy_ml"], 6.8)
+            estimate = job_quote_estimate.estimate_job(
+                pjs.get_job(job_id), pjs.list_job_recipes(job_id), pjs.list_job_inventory(job_id),
+            )
+            biscuit_estimate = next(line for line in estimate["rows"] if line["key"] == f'ingredient-{row["id"]}')
+            self.assertEqual(biscuit_estimate["amount"], 2680)
+            finance.record_job_purchase(job_id=job_id, inventory_id=row["id"], quantity_ml=10,
+                                        total_paid=30, recorded_by_user_id=1)
+            batch = pjs.start_job_linked_mix(job_recipe_id=recipe_id, operator_user_id=1, bottle_count=7)
+            self.assertTrue(pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])["posted"])
+            self.assertFalse(pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])["posted"])
+            self.assertEqual(db.execute("SELECT current_stock FROM library_items WHERE reference_id = 101").fetchone()[0], 0)
+            costs = finance.ingredients_consumed_cost(job_id)
+            biscuit = next(line for line in costs["lines"] if line["ingredient_id"] == 101)
+            self.assertAlmostEqual(biscuit["shared_used_ml"], 10)
+            self.assertAlmostEqual(biscuit["consumed_cost"], 40.4)
+            self.assertAlmostEqual(biscuit["remaining_ml"], 3.2)
+            self.assertEqual(biscuit["still_to_buy_ml"], 0)
+            self.assertEqual(biscuit["unpriced_ml"], 0)
+            self.assertAlmostEqual(costs["cash_spent_on_inventory"], 30)
 
     def test_job_preserves_zero_vg_in_estimate_and_consumption(self):
         with flask_app.app_context():

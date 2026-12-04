@@ -76,10 +76,23 @@
 </ul>
 
 {% set quote_card %}
-  {% if quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
+  {% if job.revenue_mode == 'actual' and financials %}
+  <section class="pj-board pj-work-card p-3 p-md-4" aria-labelledby="job-results-heading">
+    <h2 class="h5 mb-3" id="job-results-heading">Order result</h2>
+    <dl class="pj-progress-stats mb-0">
+      <div><dt>Sold for</dt><dd>R{{ '{:,.2f}'.format(financials.revenue) }}</dd></div>
+      <div><dt>{{ 'Costs recorded' if financials.unpriced_ingredients else 'Cost to make and deliver' }}</dt><dd>R{{ '{:,.2f}'.format(financials.total_fulfilment_cost) }}</dd></div>
+      <div><dt>Profit</dt><dd>{{ 'Pending' if financials.unpriced_ingredients else 'R{:,.2f}'.format(financials.old_goat_profit) }}</dd></div>
+    </dl>
+    {% if financials.unpriced_ingredients %}
+    <p class="mt-2 mb-0 text-warning">Cost needed for {{ financials.unpriced_ingredients|map(attribute='display_name')|join(', ') }}.</p>
+    {% endif %}
+    <a class="link-warning d-inline-block mt-2" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='costs') }}">See recorded costs</a>
+  </section>
+  {% elif quote_estimate %}{% include "partials/lab_job_quote_estimate.html" %}{% endif %}
 {% endset %}
 {% set steeping_card %}
-{% if tab == 'overview' and job.status != 'cancelled' %}
+{% if tab == 'overview' and job.status != 'cancelled' and job.revenue_mode != 'actual' %}
   {% if steeping_status.latest_due or steeping_status.missing or steeping_status.checks_due or (production_mixed and steeping_status.has_completed_batches) %}
   <section class="pj-board pj-work-card pj-steeping-card p-3 p-md-4" aria-labelledby="job-steeping-heading">
     <h2 class="h6 mb-2" id="job-steeping-heading">Steeping and handover</h2>
@@ -101,7 +114,7 @@
       {% endif %}
     </div>
     {% endfor %}
-    {% if production_mixed and not steeping_status.latest_due and not steeping_status.missing and not steeping_status.checks_due %}
+    {% if ready_for_handover %}
     <p class="mb-1 text-success">Order ready to hand over · {{ '%g'|format(overview.target_bottles) }} bottles</p>
     {% endif %}
     <a href="{{ url_for('production_jobs.detail', job_id=job.id, tab='production') }}" class="link-warning">View batch steeping</a>
@@ -151,7 +164,7 @@
       <input type="hidden" name="token" value="{{ quote_actions.token }}">
       <input type="hidden" name="action" value="sale">
       <input type="hidden" name="amount" value="{{ '%.2f'|format(job.quoted_amount_cents / 100) }}">
-      <button type="submit" class="btn btn-warning">Record sale at quoted price</button>
+      <button type="submit" class="btn btn-warning">Hand over and record sale</button>
     </form>
     {% elif job.quoted_amount_cents is not none and job.status != 'complete' %}
     <div class="d-flex flex-wrap gap-2">
@@ -180,6 +193,26 @@
   </div>
   {% endif %}
   <div class="pj-overview__summary">
+    {% if recipes and job.status not in ['complete', 'cancelled'] and not production_mixed %}
+    <section class="pj-board pj-work-card p-3" aria-labelledby="job-stock-heading">
+      <h2 class="h5 mb-2" id="job-stock-heading">Stock check</h2>
+      <p class="mb-2">
+        {% if overview.ingredients_short_count %}
+        {{ overview.ingredients_short_count }} {{ 'ingredient still needs' if overview.ingredients_short_count == 1 else 'ingredients still need' }} buying.
+        {% else %}
+        Ingredient stock covers this job.
+        {% endif %}
+      </p>
+      {% if stock_shortfalls %}
+      <ul class="list-unstyled mb-2">
+      {% for item in stock_shortfalls[:3] %}
+        <li>{{ item.display_name }} · <strong>{{ '%g'|format(item.still_to_buy_ml|round(2)) }} ml to buy</strong></li>
+      {% endfor %}
+      </ul>
+      {% endif %}
+      <a class="link-warning" href="{{ url_for('production_jobs.detail', job_id=job.id, tab='ingredients', nicotine_kind=nicotine_kind, _anchor='job-stock-list') }}">See what’s on hand and what to buy</a>
+    </section>
+    {% endif %}
     <section class="pj-board pj-work-card p-3 p-md-4" aria-labelledby="job-progress-heading">
       {% set bottle_progress = [100, 100 * overview.completed_bottles / overview.target_bottles]|min if overview.target_bottles else 0 %}
       <div class="d-flex justify-content-between align-items-baseline gap-2 mb-3">
@@ -212,6 +245,9 @@
     <div><dt>Revenue</dt><dd>R{{ '%.0f'|format(overview.revenue) }}</dd></div>
     {% if financials %}<div><dt>Costs recorded</dt><dd>R{{ '%.0f'|format(financials.total_fulfilment_cost) }}</dd></div>{% endif %}
   </dl>
+  {% if financials and financials.unpriced_ingredients %}
+  <p class="text-warning mt-2 mb-0">Some ingredients used still need a recorded cost.</p>
+  {% endif %}
 </details>
 {% if can_compare_suppliers %}
 <details class="pj-board pj-support mb-4">
@@ -456,16 +492,17 @@
 {% if can_compare_suppliers %}
 {% include "partials/lab_supplier_plan.html" %}
 {% endif %}
-<div class="table-responsive pj-board p-2 mb-4">
+<div class="table-responsive pj-board p-2 mb-4" id="job-stock-list">
   <table class="table table-dark table-sm align-middle mb-0" style="--bs-table-bg:transparent;">
+    <caption class="caption-top px-2">Ingredient stock in ml</caption>
     <thead class="small text-secondary">
       <tr>
         <th>Ingredient</th>
         <th>Required</th>
-        <th>Planned buy</th>
-        <th>Purchased</th>
+        <th>On the shelf</th>
+        <th>Bought for this job</th>
         <th>Used</th>
-        <th>Remaining</th>
+        <th>Left from purchases</th>
         <th>Still to buy</th>
         <th>Status</th>
       </tr>
@@ -475,7 +512,7 @@
       <tr>
         <td>{{ i.display_name }} <span class="small text-secondary">({{ i.ingredient_type }})</span></td>
         <td>{{ '%.2f'|format(i.required_ml) }}</td>
-        <td>{{ '%.2f'|format(i.planned_purchase_ml or 0) }}</td>
+        <td>{{ '%.2f'|format(i.shelf_ml) }}</td>
         <td>{{ '%.2f'|format(i.purchased_ml) }}</td>
         <td>{{ '%.2f'|format(i.used_ml) }}</td>
         <td>{{ '%.2f'|format(i.remaining_ml) }}</td>
@@ -599,8 +636,11 @@
   <div class="d-flex justify-content-between py-1 small"><span>Other costs</span><span>R{{ '%.2f'|format(financials.other_costs) }}</span></div>
   <hr class="border-secondary">
   <div class="d-flex justify-content-between py-1"><span>Total fulfilment cost</span><strong>R{{ '%.2f'|format(financials.total_fulfilment_cost) }}</strong></div>
+  {% if financials.unpriced_ingredients %}
+  <p class="text-warning mt-2 mb-0">Profit pending · missing costs for {{ financials.unpriced_ingredients|map(attribute='display_name')|join(', ') }}.</p>
+  {% else %}
   <div class="d-flex justify-content-between py-1 mt-2"><span>Revenue less recorded costs</span><strong>R{{ '%.2f'|format(financials.old_goat_profit) }}</strong></div>
-  <p class="text-secondary small mb-0">This balance uses costs recorded so far. Open purchases and production can change the final profit.</p>
+  {% endif %}
   <div class="mt-3 small text-secondary">
     Cash spent on inventory: R{{ '%.2f'|format(financials.cash_spent_on_inventory) }} ·
     Remaining job stock value: R{{ '%.2f'|format(financials.remaining_job_stock_value) }}

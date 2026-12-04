@@ -56,6 +56,7 @@
       <details class="mb-3" {% if quote_estimate.missing %}open{% endif %}>
         <summary class="fw-semibold">Cost breakdown</summary>
         <p class="small text-secondary mb-2">
+          {% if quote_estimate.source_counts.get('stock') %}{{ quote_estimate.source_counts.stock }} shared stock ·{% endif %}
           {{ quote_estimate.source_counts.get('supplier', 0) }} supplier ·
           {{ quote_estimate.source_counts.get('catalogue', 0) }} catalogue ·
           {{ quote_estimate.source_counts.get('entered', 0) }} entered ·

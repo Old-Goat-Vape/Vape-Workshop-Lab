@@ -6,7 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
-from flask import g
+from flask import current_app, g
 
 from db import SqliteRetryStats, get_db, log_sqlite_lock_failure, sqlite_retry
 from utils.guided_mix_perf import (
@@ -1915,8 +1915,7 @@ def _notify_production_job_session_completed(session_id: int) -> None:
 
         production_job_service.complete_batch_for_guided_session(mix_session_id=int(session_id))
     except Exception:
-        # Never block guided-mix completion on Lab job bookkeeping errors.
-        pass
+        current_app.logger.exception("Could not post production for guided session %s", session_id)
 
 
 def record_quick_mix_session(

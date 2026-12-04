@@ -191,13 +191,14 @@ def detail(job_id: int):
         "missing": sum(batch["steep_due_at"] is None for batch in completed_batches),
         "checks_due": [batch for batch in completed_batches if batch["needs_final_check"]],
     }
+    ready_for_handover = production_mixed and pjs.order_ready_for_handover(batches)
     if can_manage and "job_order_token" not in session and tab == "overview":
         session["job_order_token"] = secrets.token_urlsafe(32)
     quote_actions = None
     if tab == "overview" and overview["job"]["job_type"] == "customer_order" and can_manage:
         quote_actions = {
             "token": session["job_order_token"],
-            "ready_to_sell": production_mixed,
+            "ready_to_sell": ready_for_handover,
         }
     supplier_plan = None
     supplier_error = None
@@ -284,6 +285,7 @@ def detail(job_id: int):
         "production_jobs/detail.html",
         quote_actions=quote_actions,
         production_mixed=production_mixed,
+        ready_for_handover=ready_for_handover,
         steeping_status=steeping_status,
         retail_options=retail_options,
         quote_inputs=quote_inputs,
@@ -305,6 +307,7 @@ def detail(job_id: int):
         recipes=overview["recipes"],
         batches=batches,
         inventory=inventory,
+        stock_shortfalls=[row for row in inventory if row["still_to_buy_ml"] > 0],
         purchases=purchases,
         financials=financials,
         pay_summary=pay_sum,
