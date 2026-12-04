@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from math import isfinite
 
 from flask import (
     Blueprint,
@@ -178,16 +179,25 @@ def detail(job_id: int):
     financials = finance.job_financial_summary(job_id) if tab in ("costs", "overview") and can_compare_suppliers else None
     pay_sum = pay.job_production_pay_summary(job_id) if tab in ("pay", "overview") else None
     picker = recipe_picker_rows(session_user_id=_uid()) if tab == "recipes" and can_manage else []
+    production_mixed = bool(overview["recipes"]) and all(
+        row["remaining_bottles"] < 0.000001 and not row["in_progress_ml"]
+        for row in overview["recipes"]
+    )
+    completed_batches = [batch for batch in batches if batch["status"] == "completed"]
+    still_steeping = [batch["steep_due_at"] for batch in completed_batches if batch["steeping"]]
+    steeping_status = {
+        "has_completed_batches": bool(completed_batches),
+        "latest_due": pjs.local_steep_date(max(still_steeping)) if still_steeping else None,
+        "missing": sum(batch["steep_due_at"] is None for batch in completed_batches),
+        "checks_due": [batch for batch in completed_batches if batch["needs_final_check"]],
+    }
+    if can_manage and "job_order_token" not in session and tab == "overview":
+        session["job_order_token"] = secrets.token_urlsafe(32)
     quote_actions = None
     if tab == "overview" and overview["job"]["job_type"] == "customer_order" and can_manage:
-        if "job_order_token" not in session:
-            session["job_order_token"] = secrets.token_urlsafe(32)
         quote_actions = {
             "token": session["job_order_token"],
-            "ready_to_sell": bool(overview["recipes"]) and all(
-                row["remaining_bottles"] < 0.000001 and not row["in_progress_ml"]
-                for row in overview["recipes"]
-            ),
+            "ready_to_sell": production_mixed,
         }
     supplier_plan = None
     supplier_error = None
@@ -273,6 +283,8 @@ def detail(job_id: int):
     return render_template(
         "production_jobs/detail.html",
         quote_actions=quote_actions,
+        production_mixed=production_mixed,
+        steeping_status=steeping_status,
         retail_options=retail_options,
         quote_inputs=quote_inputs,
         quote_estimate=quote_estimate,
@@ -299,6 +311,7 @@ def detail(job_id: int):
         recipe_picker=picker,
         can_manage=can_manage,
         can_produce=can_produce_on_production_jobs(_role(), _uid()),
+        operator_user_id=_uid(),
         job_statuses=pjs.JOB_STATUSES,
     )
 
@@ -330,6 +343,22 @@ def save_order_action(job_id: int):
     except ValueError as exc:
         flash(str(exc), "warning")
     return redirect(url_for("production_jobs.detail", job_id=job_id, _anchor="customer-order"))
+
+
+@production_jobs_bp.post("/lab/production-jobs/<int:job_id>/batches/<int:batch_id>/final-check")
+@login_required
+@production_jobs_required(min_level="manage")
+def batch_final_check(job_id: int, batch_id: int):
+    token = session.get("job_order_token")
+    if not token or not secrets.compare_digest(token.encode(), request.form.get("token", "").encode()):
+        abort(403)
+    action = request.form.get("action", "")
+    try:
+        pjs.record_batch_final_check(job_id=job_id, batch_id=batch_id, action=action)
+        flash("Batch ready to hand over." if action == "release" else "Steeping extended by one day.", "success")
+    except ValueError as exc:
+        flash(str(exc), "warning")
+    return redirect(url_for("production_jobs.detail", job_id=job_id, _anchor="job-steeping-heading"))
 
 
 @production_jobs_bp.route("/lab/production-jobs/<int:job_id>/status", methods=["POST"])
@@ -397,25 +426,25 @@ def mix_for_job(job_id: int, job_recipe_id: int):
         flash("This recipe is unavailable.", "warning")
         return redirect(url_for("production_jobs.detail", job_id=job_id, tab="recipes"))
 
-    remaining_bottles = max(
-        float(jr.get("target_bottle_count") or 0) - float(jr.get("completed_bottles") or 0),
-        0.0,
-    )
+    remaining_bottles = pjs.bottles_to_start(jr)
     size = float(jr["target_bottle_size_ml"])
+    open_job = jr["job_status"] not in {"complete", "cancelled"}
 
     if request.method == "POST":
         try:
-            mode = (request.form.get("bottle_mode") or "custom").strip().lower()
-            if mode == "1":
-                bottles = 1.0
-            elif mode == "5":
-                bottles = 5.0
-            elif mode == "10":
-                bottles = 10.0
+            if not open_job or not remaining_bottles:
+                raise ValueError("There are no bottles to start for this recipe.")
+            mode = (request.form.get("bottle_mode") or "remaining").strip().lower()
+            if mode in {"1", "5", "10"}:
+                bottles = float(mode)
             elif mode == "remaining":
-                bottles = remaining_bottles if remaining_bottles > 0 else 1.0
-            else:
+                bottles = remaining_bottles
+            elif mode == "custom":
                 bottles = float(request.form.get("custom_bottles") or 0)
+            else:
+                raise ValueError("Choose a batch size.")
+            if not isfinite(bottles) or not 0 < bottles <= remaining_bottles:
+                raise ValueError(f"Choose a batch size up to {remaining_bottles:g} bottles.")
             result = pjs.start_job_linked_mix(
                 job_recipe_id=job_recipe_id,
                 operator_user_id=_uid(),
@@ -432,6 +461,7 @@ def mix_for_job(job_id: int, job_recipe_id: int):
         job_id=job_id,
         job_recipe=jr,
         remaining_bottles=remaining_bottles,
+        open_job=open_job,
         bottle_size_ml=size,
         producing_as=session.get("username") or "Operator",
     )

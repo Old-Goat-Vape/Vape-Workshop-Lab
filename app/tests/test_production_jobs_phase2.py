@@ -112,6 +112,103 @@ class ProductionJobsPhase2Tests(unittest.TestCase):
                 2,
             )
 
+    def test_job_start_defaults_to_unallocated_bottles_and_can_resume(self):
+        with flask_app.app_context():
+            job_id, recipe_id = self._trinidad(count=10)
+        with self.client.session_transaction() as state:
+            state.update(user_id=1, username="Wynand", role="Old Goat")
+        path = f"/lab/production-jobs/{job_id}"
+        start = f"{path}/recipes/{recipe_id}/mix"
+        page = BeautifulSoup(self.client.get(start).data, "html.parser")
+        self.assertEqual(page.select_one("input[name=bottle_mode][checked]")["value"], "remaining")
+        self.assertIn("All 10 still to start", page.get_text(" ", strip=True))
+        self.assertEqual(self.client.post(start, data={"bottle_mode": "5"}).status_code, 302)
+        page = BeautifulSoup(self.client.get(start).data, "html.parser")
+        self.assertIn("All 5 still to start", page.get_text(" ", strip=True))
+        production = self.client.get(path + "?tab=production")
+        self.assertIn(b"Resume batch", production.data)
+        self.assertEqual(self.client.post(start, data={"bottle_mode": "remaining"}).status_code, 302)
+        self.assertNotIn(b"Start production batch", self.client.post(start, data={"bottle_mode": "remaining"}).data)
+        with flask_app.app_context():
+            batches = pjs.list_job_batches(job_id)
+            self.assertEqual([batch["target_bottles"] for batch in batches], [5, 5])
+            for batch in batches:
+                pjs.complete_batch_for_guided_session(mix_session_id=batch["guided_mix_session_id"])
+        self.assertIn(b"Steep time needed for 2 batches", self.client.get(path).data)
+        self.assertNotIn(b"Ready to hand over", self.client.get(path).data)
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE batch_steeping SET steep_days = 0 WHERE session_id = ?",
+                       (batches[0]["guided_mix_session_id"],))
+            db.execute("UPDATE batch_steeping SET steep_days = 7 WHERE session_id = ?",
+                       (batches[1]["guided_mix_session_id"],))
+            db.commit()
+        self.assertIn(b"Latest batch finishes steeping", self.client.get(path).data)
+        self.assertIn(b"Batch steep plan", self.client.get(path + "?tab=production").data)
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE production_job_batches SET completed_at = datetime('now', '-8 days') WHERE id = ?",
+                       (batches[1]["id"],))
+            db.commit()
+        self.assertIn(b"Ready for a final check", self.client.get(path).data)
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE batch_steeping SET steep_days = 0 WHERE session_id = ?",
+                       (batches[1]["guided_mix_session_id"],))
+            db.commit()
+        self.assertIn(b"Order ready to hand over", self.client.get(path).data)
+        self.assertNotIn(b"Start production batch", self.client.get(start).data)
+
+    def test_final_check_waits_for_both_recipes_and_allows_an_extra_day(self):
+        with flask_app.app_context():
+            job_id, first_recipe = self._trinidad(size=30, count=10)
+            second_recipe = pjs.add_recipe_to_job(
+                job_id=job_id, recipe_id=10, recipe_version_id=100,
+                target_bottle_size_ml=120, target_bottle_count=7,
+            )
+            batches = [
+                pjs.start_job_linked_mix(job_recipe_id=recipe_id, operator_user_id=1, bottle_count=count)
+                for recipe_id, count in [(first_recipe, 10), (second_recipe, 7)]
+            ]
+            db = get_db()
+            for batch, days in zip(batches, [3, 7]):
+                pjs.complete_batch_for_guided_session(mix_session_id=batch["mix_session_id"])
+                db.execute("UPDATE batch_steeping SET steep_days = ? WHERE session_id = ?", (days, batch["mix_session_id"]))
+                db.execute("UPDATE production_job_batches SET completed_at = datetime('now', '-4 days') WHERE id = ?",
+                           (batch["batch_id"],))
+            db.commit()
+        with self.client.session_transaction() as state:
+            state.update(user_id=1, username="Wynand", role="Old Goat")
+        path = f"/lab/production-jobs/{job_id}"
+        first = f"{path}/batches/{batches[0]['batch_id']}/final-check"
+        second = f"{path}/batches/{batches[1]['batch_id']}/final-check"
+        page = self.client.get(path)
+        self.assertIn(b"More time (+1 day)", page.data)
+        self.assertIn(b"Latest batch finishes steeping", page.data)
+        with self.client.session_transaction() as state:
+            token = state["job_order_token"]
+        self.assertEqual(self.client.post(first, data={"action": "release"}).status_code, 403)
+        self.client.post(second, data={"action": "release", "token": token})
+        self.client.post(first, data={"action": "hold", "token": token})
+        with flask_app.app_context():
+            db = get_db()
+            pending = {batch["id"]: batch for batch in pjs.list_job_batches(job_id)}
+            self.assertIsNone(pending[batches[1]["batch_id"]]["released_at"])
+            self.assertTrue(pending[batches[0]["batch_id"]]["steeping"])
+            db.execute("UPDATE production_job_batches SET steep_hold_until = datetime('now', '-1 hour') WHERE id = ?",
+                       (batches[0]["batch_id"],))
+            db.commit()
+        self.client.post(first, data={"action": "release", "token": token})
+        self.assertNotIn(b"Order ready to hand over", self.client.get(path).data)
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE production_job_batches SET completed_at = datetime('now', '-8 days') WHERE id = ?",
+                       (batches[1]["batch_id"],))
+            db.commit()
+        self.client.post(second, data={"action": "release", "token": token})
+        page = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertIn("Order ready to hand over · 17 bottles", page.get_text(" ", strip=True))
+
     def test_manager_can_save_menu_quote_and_record_completed_sale(self):
         with flask_app.app_context():
             job_id, recipe_id = self._trinidad(count=7)

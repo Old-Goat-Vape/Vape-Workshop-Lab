@@ -33,6 +33,10 @@ def parse_time(value):
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
+def steep_due_at(start: datetime | None, days: int | None) -> datetime | None:
+    return start + timedelta(days=days) if start is not None and days is not None else None
+
+
 def snapshot(session_id=None,db=None,user_id=None):
     """Caller can include this insert in session creation's existing transaction."""
     db=db or get_db()
@@ -51,7 +55,7 @@ def describe(row,now=None):
         row['mode']=='quick' or (row.get('completed_at') and not row['open_steps']))
     started=(row.get('completed_at') if row['mode']=='guided' else row.get('mixed_at')) if complete else None
     start=parse_time(started);days=row['steep_days']
-    due=start+timedelta(days=days) if start is not None and days is not None else None
+    due=steep_due_at(start, days)
     ack=parse_time(row['acknowledged_at'])
     acknowledged=bool(ack and due and ack>=due)
     state=('not_mixed' if not start else 'not_set' if days is None else 'shake_vape' if days==0 else 'ready' if now>=due else 'steeping')

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from db import get_db
 from models import recipes_repo
-from services import tvw_mix_service
+from services import batch_steeping_service, tvw_mix_service
 
 JOB_TYPES = ("customer_order", "event_stock", "internal", "other")
 JOB_STATUSES = ("planning", "ready", "in_production", "complete", "cancelled")
@@ -16,6 +17,7 @@ ING_FLAVOR = "flavor"
 ING_VG = "vg"
 ING_PG = "pg"
 ING_NIC = "nicotine"
+SAST = timezone(timedelta(hours=2), "SAST")
 
 
 def _row_dict(row: Any) -> dict[str, Any]:
@@ -169,6 +171,12 @@ def _progress_fields(agg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def bottles_to_start(job_recipe: dict[str, Any]) -> float:
+    """Count bottles that are neither finished nor covered by an open batch."""
+    reserved = job_recipe["in_progress_ml"] / job_recipe["target_bottle_size_ml"]
+    return max(round(job_recipe["target_bottle_count"] - job_recipe["completed_bottles"] - reserved, 6), 0)
+
+
 def list_job_recipes(job_id: int) -> list[dict[str, Any]]:
     db = get_db()
     rows = db.execute(
@@ -188,6 +196,7 @@ def list_job_recipes(job_id: int) -> list[dict[str, Any]]:
     out = []
     for row in rows:
         d = _row_dict(row)
+        d["bottles_to_start"] = bottles_to_start(d)
         d.update(
             _progress_fields(
                 {
@@ -562,17 +571,69 @@ def list_job_batches(job_id: int) -> list[dict[str, Any]]:
         SELECT b.*,
                r.name AS recipe_name,
                rv.version_number,
-               u.username AS operator_username
+               u.username AS operator_username,
+               CASE WHEN steep.session_id IS NULL THEN story.steep_days ELSE steep.steep_days END AS steep_days,
+               COALESCE(ms.completed_at, b.completed_at) AS steep_started_at
         FROM production_job_batches b
         JOIN recipes r ON r.id = b.recipe_id
         JOIN recipe_versions rv ON rv.id = b.recipe_version_id
         LEFT JOIN users u ON u.id = b.operator_user_id
+        LEFT JOIN mix_sessions ms ON ms.id = b.guided_mix_session_id
+        LEFT JOIN batch_steeping steep ON steep.session_id = ms.id
+        LEFT JOIN recipe_stories story ON story.version_id = b.recipe_version_id
         WHERE b.production_job_id = ?
         ORDER BY b.created_at DESC, b.id DESC
         """,
         (int(job_id),),
     ).fetchall()
-    return [_row_dict(r) for r in rows]
+    now = datetime.now(timezone.utc)
+    batches = []
+    for row in rows:
+        batch = _row_dict(row)
+        if batch["status"] == "completed":
+            start = batch_steeping_service.parse_time(batch["steep_started_at"])
+            due = batch_steeping_service.steep_due_at(start, batch["steep_days"])
+            hold = batch_steeping_service.parse_time(batch["steep_hold_until"])
+            if due is not None and hold is not None:
+                due = max(due, hold)
+            released = batch_steeping_service.parse_time(batch["released_at"])
+            batch["steep_due_at"] = due
+            batch["steep_due_local"] = local_steep_date(due) if due is not None else None
+            batch["steeping"] = due is not None and due > now
+            batch["needs_final_check"] = (
+                due is not None and due <= now
+                and bool(batch["steep_days"] or hold)
+                and (released is None or released < due)
+            )
+        batches.append(batch)
+    return batches
+
+
+def local_steep_date(due: datetime) -> str:
+    return due.astimezone(SAST).strftime("%d %b %Y at %H:%M")
+
+
+def record_batch_final_check(*, job_id: int, batch_id: int, action: str) -> None:
+    if action not in {"release", "hold"}:
+        raise ValueError("Choose Ready to hand over or More time.")
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        batch = next((batch for batch in list_job_batches(job_id) if batch["id"] == batch_id), None)
+        job = get_job(job_id)
+        if not job or job["status"] == "cancelled" or not batch or not batch.get("needs_final_check"):
+            raise ValueError("This batch is not due for a final check.")
+        now = datetime.now(timezone.utc)
+        if action == "hold":
+            db.execute(
+                "UPDATE production_job_batches SET steep_hold_until = ?, released_at = NULL WHERE id = ?",
+                (batch_steeping_service.stamp(now + timedelta(days=1)), batch_id),
+            )
+        else:
+            db.execute(
+                "UPDATE production_job_batches SET released_at = ? WHERE id = ?",
+                (batch_steeping_service.stamp(now), batch_id),
+            )
 
 
 def _ingredient_key(ingredient_type: str, ingredient_id: int | None) -> tuple[str, int]:
