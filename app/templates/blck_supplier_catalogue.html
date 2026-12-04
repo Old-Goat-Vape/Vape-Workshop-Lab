@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Supplier catalogue · Lab{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">Supplier catalogue</h1>
+    <p class="text-secondary mb-0">BLCK packs marked available at the last scrape.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-light btn-sm" href="{{ url_for('library.index', view='inventory') }}">My stock</a>
+    <a class="btn btn-outline-light btn-sm" href="{{ url_for('library.index', view='reference') }}">Master reference</a>
+    {% if can_audit_catalogue %}<a class="btn btn-outline-light btn-sm" href="{{ url_for('library.catalogue_audit') }}">Catalogue audit</a>{% endif %}
+  </div>
+</header>
+
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Supplier categories">
+  <a class="btn btn-sm {{ 'btn-warning' if not current_cat else 'btn-outline-light' }}" href="{{ url_for('library.index', view='catalogue', search=search) }}"{% if not current_cat %} aria-current="page"{% endif %}>All products</a>
+  {% for key, label in categories.items() %}
+    {% if counts[key] or key == current_cat %}
+    <a class="btn btn-sm {{ 'btn-warning' if key == current_cat else 'btn-outline-light' }}" href="{{ url_for('library.index', view='catalogue', cat=key, search=search) }}"{% if key == current_cat %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endif %}
+  {% endfor %}
+</nav>
+<form method="get" class="d-flex gap-2 mb-3" role="search">
+  <input type="hidden" name="view" value="catalogue">
+  <input type="hidden" name="cat" value="{{ current_cat }}">
+  <input type="hidden" name="page_size" value="{{ page_size }}">
+  <label class="visually-hidden" for="supplier-search">Search supplier catalogue</label>
+  <input class="form-control" id="supplier-search" type="search" name="search" value="{{ search }}" placeholder="Search products, brands or pack options">
+  <button class="btn btn-warning" type="submit">Search</button>
+  {% if search %}<a class="btn btn-outline-light" href="{{ url_for('library.index', view='catalogue', cat=current_cat, page_size=page_size) }}">Clear</a>{% endif %}
+</form>
+<p class="text-secondary">{{ '{:,}'.format(total) }} {{ 'pack option' if total == 1 else 'pack options' }}</p>
+<div class="table-responsive">
+  <table class="table table-dark align-middle">
+    <thead><tr><th scope="col">Product</th><th scope="col">Pack option</th><th scope="col">Pack price</th><th scope="col">Unit price</th><th scope="col">Checked</th></tr></thead>
+    <tbody>
+    {% for offer in offers %}
+    <tr>
+      <th scope="row">
+        {% if offer.url and offer.url.startswith('https://blck.co.za/products/') %}
+        <a class="link-warning" href="{{ offer.url }}" target="_blank" rel="noopener noreferrer">{{ offer.title }}</a>
+        {% else %}{{ offer.title }}{% endif %}
+        {% if offer.vendor %}<div class="small text-secondary fw-normal">{{ offer.vendor }}</div>{% endif %}
+      </th>
+      <td>
+        {% if offer.variant %}{{ offer.variant }}{% endif %}
+        {% if offer.bottle_capacity %}<div class="small text-secondary">{{ '%g'|format(offer.bottle_capacity) }} ml capacity</div>{% endif %}
+        {% if offer.quantity and offer.unit %}<div class="small text-secondary">{{ '%g'|format(offer.quantity) }} {{ offer.unit }} per pack</div>{% endif %}
+        {% if offer.strength %}<div class="small text-secondary">{{ '%g'|format(offer.strength) }} mg/ml{% if offer.carrier %} · {{ offer.carrier }}{% endif %}{% if offer.nicotine_type %} · {{ offer.nicotine_type }}{% endif %}</div>{% endif %}
+        {% if not offer.variant and not offer.quantity %}<span class="text-secondary">Pack details unavailable</span>{% endif %}
+      </td>
+      <td>{{ 'R{:,.2f}'.format(offer.pack_price) if offer.pack_price else 'Price unavailable' }}</td>
+      <td>{% if offer.price_rate %}{{ ('R{:,.4f}' if offer.unit == 'ml' else 'R{:,.2f}').format(offer.price_rate) }}/{{ offer.unit }}{% else %}—{% endif %}</td>
+      <td>{{ offer.dated or '—' }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No available BLCK pack options match this view.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<nav class="d-flex align-items-center gap-3" aria-label="Catalogue pages">
+  {% if page > 1 %}<a class="link-warning" href="{{ url_for('library.index', view='catalogue', cat=current_cat, search=search, page=page-1, page_size=page_size) }}">← Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="link-warning" href="{{ url_for('library.index', view='catalogue', cat=current_cat, search=search, page=page+1, page_size=page_size) }}">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

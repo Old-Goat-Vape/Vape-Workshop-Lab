@@ -288,6 +288,49 @@ class SupplierPriceTests(unittest.TestCase):
              ("nicotine:freebase:VG:50", 12), ("nicotine:salt:VG:50", 12)],
         )
 
+    def test_supplier_catalogue_lists_available_packs_without_stock(self):
+        with flask_app.app_context():
+            db = get_db()
+            db.executemany(
+                """INSERT INTO blck_product_variants
+                   (source_product_id, source_variant_id, vendor, product_title, product_type,
+                    variant_title, pack_price, available, nicotine_strength_mg_ml, carrier, nicotine_type)
+                   VALUES (?, ?, 'BLCK', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    ("901", "901", "PG (Propylene Glycol)", "Base", "500 ml", 60, 1, None, None, None),
+                    ("901", "902", "PG (Propylene Glycol)", "Base", "5 Litre", 500, 1, None, None, None),
+                    ("901", "903", "PG (Propylene Glycol)", "Base", "24 Litre", 1800, 0, None, None, None),
+                    ("904", "904", "Gold Nic (Nicotine)", "Base", "100mg/ml PG 1 Litre", 1790, 1, 100, "PG", "freebase"),
+                    ("905", "905", "Chubby PET Bottle Clear", "Hardware", "30ml / pack of 10", 65, 1, None, None, None),
+                    ("906", "906", "Glass Beaker", "Lab Equipment", "100ml", 35, 1, None, None, None),
+                    ("907", "907", "Fruit One Shots", "Flavour", "30ml", 65, 1, None, None, None),
+                    ("908", "908", "VG 80ml Shortfill (100ml PET Bottle)", "Base", "Default Title", 25, 1, None, None, None),
+                ],
+            )
+            db.commit()
+        with self.client.session_transaction() as state:
+            state.update(user_id=2, username="Old Goat", role="Old Goat")
+
+        page = self.client.get("/library")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Supplier catalogue", page.data)
+        base = self.client.get("/library?cat=Base&search=propylene")
+        self.assertIn(b"2 pack options", base.data)
+        self.assertIn(b"R0.1000/ml", base.data)
+        self.assertNotIn(b"24 Litre", base.data)
+        nic = self.client.get("/library?cat=Nicotine")
+        self.assertIn("100 mg/ml · PG · freebase".encode(), nic.data)
+        self.assertNotIn(b"Propylene Glycol", nic.data)
+        bottles = self.client.get("/library?cat=Bottles")
+        self.assertIn(b"30 ml capacity", bottles.data)
+        self.assertIn(b"R6.50/each", bottles.data)
+        self.assertNotIn(b"Shortfill", bottles.data)
+        self.assertNotIn(b"Glass Beaker", bottles.data)
+        self.assertIn(b"Glass Beaker", self.client.get("/library?cat=Lab").data)
+        self.assertIn(b"Fruit One Shots", self.client.get("/library?cat=OneShot").data)
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute("SELECT COUNT(*) FROM library_items").fetchone()[0], 0)
+
     def test_catalogue_audit_flags_category_and_pack_errors_without_changing_inventory(self):
         from services.inventory_service import classify_and_parse
 

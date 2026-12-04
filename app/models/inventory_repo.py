@@ -74,6 +74,29 @@ def update_library_stock_delta_ml(*, reference_id: int, delta_ml: float) -> None
     )
 
 
+def add_stock_to_library_item(reference_id: int, amount: float, unit: str) -> Optional[int]:
+    """Increment one active row for this unit, including an empty row."""
+    db = get_db()
+    row = db.execute(
+        """SELECT id FROM library_items
+           WHERE reference_id = ? AND active = 1 AND unit = ?
+           ORDER BY CASE WHEN status = 'In Use' THEN 0 ELSE 1 END, id LIMIT 1""",
+        (reference_id, unit),
+    ).fetchone()
+    if row is None:
+        return None
+    item_id = int(row["id"])
+    db.execute(
+        """UPDATE library_items
+           SET current_stock = COALESCE(current_stock, 0) + ?,
+               status = CASE WHEN COALESCE(current_stock, 0) + ? > 0 THEN 'In Use' ELSE status END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        (amount, amount, item_id),
+    )
+    return item_id
+
+
 def update_library_stock_set(*, item_id: int, new_stock: float, unit: str) -> None:
     db = get_db()
     db.execute(

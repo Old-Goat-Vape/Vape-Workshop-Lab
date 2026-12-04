@@ -73,12 +73,13 @@
     </div>
     
     <div style="display: flex; gap: 10px;">
+        <a class="btn-mini" href="{{ url_for('library.index', view='catalogue', cat=current_cat) }}">Supplier catalogue</a>
         {% if session.get('role') in ['Foreman', 'Old Goat', 'Master'] %}
             <button onclick="openManualModal()" class="btn-mini btn-add">+ MANUAL ADD</button>
         {% endif %}
 
         {% if view_type == 'inventory' %}
-            <a href="{{ url_for('library.index', view='reference', cat=current_cat) }}" class="btn-mini" style="background: #333;">MASTER LIST</a>
+            <a href="{{ url_for('library.index', view='reference', cat=current_cat) }}" class="btn-mini" style="background: #333;">Add from master reference</a>
         {% else %}
             <a href="{{ url_for('library.index', view='inventory', cat=current_cat) }}" class="btn-mini" style="background: #333;">MY STOCK</a>
         {% endif %}
@@ -91,6 +92,32 @@
     <a href="{{ url_for('library.index', view=view_type, cat='Nicotine') }}" class="tab-link {{ 'active' if current_cat == 'Nicotine' and not search }}">💀 Nicotine</a>
     <a href="{{ url_for('library.index', view=view_type, cat='Hardware') }}" class="tab-link {{ 'active' if current_cat == 'Hardware' and not search }}">⚖️ Hardware</a>
 </div>
+
+{% if bulk_stock %}
+<section class="card mb-3" aria-labelledby="bulk-stock-heading">
+    <h3 class="h5" id="bulk-stock-heading">Bulk base stock</h3>
+    <ul class="list-unstyled mb-0">
+        {% for item in bulk_stock %}
+        <li>{{ item.name }} · {{ '%g'|format(item.current_stock) }} {{ item.unit }}</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
+{% if base_references and user_level >= 3 %}
+<section class="card mb-3" aria-labelledby="record-base-heading">
+    <h3 class="h5" id="record-base-heading">Add PG or VG stock</h3>
+    <div class="d-flex flex-wrap gap-3">
+        {% for base in base_references %}
+        <form class="d-flex gap-2 align-items-center" onsubmit="event.preventDefault(); quickAdd({{ base.id }}, this.querySelector('button'))">
+            <label for="size-{{ base.id }}">{{ base.name }} (ml)</label>
+            <input required type="number" id="size-{{ base.id }}" class="size-input-sm" min="0.01" step="any">
+            <button type="submit" class="btn-mini btn-add">Add {{ base.name }}</button>
+        </form>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 
 {% if can_audit_catalogue %}
   <a class="btn btn-sm btn-outline-light mb-3" href="{{ url_for('library.catalogue_audit') }}">Catalogue audit</a>
@@ -195,11 +222,16 @@
                         </span>
                     </td>
                     <td>
-                        <div style="display: flex; align-items: center; gap: 5px;">
-                            <input type="number" id="size-{{ item.id }}" class="size-input-sm" 
-                                   value="{{ item.ui_amount or 10 }}" min="1">
-                            <span style="font-size: 0.7rem; color: #555;">{{ 'unit' if item.category == 'Hardware' else 'ml' }}</span>
+                        {% if user_level >= 3 %}
+                        {% set stock_unit = 'units' if item.category == 'Hardware' else 'ml' %}
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="number" id="size-{{ item.id }}" class="size-input-sm"
+                                   aria-label="Quantity of {{ item.brand }} {{ item.name }} in {{ stock_unit }}"
+                                   min="{{ '1' if stock_unit == 'units' else '0.01' }}"
+                                   step="{{ '1' if stock_unit == 'units' else 'any' }}">
+                            <span class="small text-secondary">{{ stock_unit }}</span>
                         </div>
+                        {% endif %}
                     </td>
                 {% endif %}
 
@@ -218,7 +250,9 @@
                         {% if item.in_stock_id %}
                             <span class="badge badge-success">✓ IN LAB</span>
                         {% endif %}
-                        <button onclick="event.stopPropagation(); quickAdd({{ item.id }})" class="btn-mini btn-add">+ ADD</button>
+                        {% if user_level >= 3 %}
+                        <button type="button" onclick="event.stopPropagation(); quickAdd({{ item.id }}, this)" class="btn-mini btn-add">Add stock</button>
+                        {% endif %}
                         {% if item.url and item.url|trim %}
                             <a href="{{ item.url }}" target="_blank" rel="noopener noreferrer" class="btn-mini" onclick="event.stopPropagation()">🛒 Shop</a>
                         {% endif %}
@@ -230,7 +264,18 @@
             </tr>
             {% else %}
             <tr>
-                <td colspan="5" style="text-align: center; color: #444; padding: 40px;">No items found matching your criteria.</td>
+                <td colspan="{{ 6 if view_type == 'inventory' else 7 }}" class="text-center text-secondary p-4">
+                    {% if view_type == 'inventory' and not search %}
+                        {% if not bulk_stock %}
+                        <p>No {{ {'Base': 'base liquids', 'Nicotine': 'nicotine', 'Hardware': 'hardware', 'Flavor': 'flavours'}.get(current_cat, 'stock') }} recorded in inventory yet.</p>
+                        {% else %}
+                        <p>No individual base containers recorded.</p>
+                        {% endif %}
+                        <a class="btn btn-sm btn-outline-light" href="{{ url_for('library.index', view='reference', cat=current_cat) }}">Add from master reference</a>
+                    {% else %}
+                        No items found matching your search.
+                    {% endif %}
+                </td>
             </tr>
             {% endfor %}
         </tbody>
@@ -282,7 +327,7 @@
 <div id="manualModal" class="modal">
     <div class="modal-content">
         <h3 style="color: var(--primary-orange); margin-top: 0;">➕ Add New Item</h3>
-        <p style="color: #666; font-size: 0.8rem; margin-bottom: 20px;">The system will auto-categorize based on the name.</p>
+        <p class="text-secondary mb-3">Enter the quantity on your shelf.</p>
         
         <form action="{{ url_for('library.manual_add') }}" method="POST">
             <label>Brand (e.g., CAP, TFA, BLCK)</label>
@@ -291,17 +336,23 @@
             <label>Item Name</label>
             <input type="text" name="name" class="modal-input" placeholder="e.g. Strawberry Ripe" required>
             
+            <label for="manual-stock-category">Category</label>
+            <select name="category" id="manual-stock-category" class="modal-input">
+                {% for code, label in [('Flavor', 'Flavours'), ('Base', 'Bases'), ('Nicotine', 'Nicotine'), ('Hardware', 'Hardware')] %}
+                <option value="{{ code }}"{% if code == current_cat %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
             <div style="display: flex; gap: 15px;">
                 <div style="flex: 1;">
                     <label>Amount</label>
-                    <input type="number" name="amount" class="modal-input" value="10" step="0.1">
+                    <input type="number" name="amount" class="modal-input" min="0" step="any" required>
                 </div>
                 <div style="flex: 1;">
                     <label>Unit</label>
-                    <select name="unit" class="modal-input" style="height: 38px;">
+                    <select name="unit" id="manual-stock-unit" class="modal-input" style="height: 38px;">
                         <option value="ml">ml</option>
                         <option value="g">grams</option>
-                        <option value="unit">unit</option>
+                        <option value="unit"{% if current_cat == 'Hardware' %} selected{% endif %}>units</option>
                     </select>
                 </div>
             </div>
@@ -415,11 +466,14 @@ async function openFlavorDetail(referenceId) {
     }
 }
 
-async function quickAdd(refId) {
+async function quickAdd(refId, button) {
     const sizeInput = document.getElementById(`size-${refId}`);
-    const size = sizeInput ? sizeInput.value : 10;
-    const formData = new URLSearchParams();
-    formData.append('size', size);
+    if (!sizeInput.value || !sizeInput.reportValidity()) {
+        sizeInput.focus();
+        return;
+    }
+    const formData = new URLSearchParams({size: sizeInput.value});
+    button.disabled = true;
 
     try {
         const response = await fetch(`/library/quick-add/${refId}`, { 
@@ -428,9 +482,19 @@ async function quickAdd(refId) {
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
         });
         const result = await response.json();
-        if (result.status === 'success') { location.reload(); }
-    } catch (err) { alert("Failed to add stock."); }
+        if (response.ok && result.status === 'success') {
+            location.reload();
+            return;
+        }
+        alert(result.message || "Failed to add stock.");
+    } catch (err) {
+        alert("Failed to add stock.");
+    }
+    button.disabled = false;
 }
+document.getElementById('manual-stock-category').addEventListener('change', (event) => {
+    document.getElementById('manual-stock-unit').value = event.target.value === 'Hardware' ? 'unit' : 'ml';
+});
 
 // Debounced server-side search to avoid full-page reloads per keystroke.
 let librarySearchTimer = null;

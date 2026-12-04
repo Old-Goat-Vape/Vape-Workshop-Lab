@@ -54,8 +54,8 @@
                 {% for endpoint, label, active in lab_links %}
                 <a class="tvw-nav-link{% if active %} is-active{% endif %}" href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
                 {% endfor %}
-                {% set inventory_active = ep == 'library.index' and request.args.get('view') == 'inventory' %}
-                <a class="tvw-nav-link{% if inventory_active %} is-active{% endif %}" href="{{ url_for('library.index', view='inventory') }}"{% if inventory_active %} aria-current="page"{% endif %}>Inventory</a>
+                {% set inventory_active = ep == 'library.index' %}
+                <a class="tvw-nav-link{% if inventory_active %} is-active{% endif %}" href="{{ url_for('library.index', view='catalogue') }}"{% if inventory_active %} aria-current="page"{% endif %}>Catalogue</a>
                 {% else %}
                 <a class="tvw-nav-link{% if nav_home_active %} is-active{% endif %}"
                    href="{{ url_for('tvw_community.community_feed') }}"

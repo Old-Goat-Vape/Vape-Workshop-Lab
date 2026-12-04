@@ -6,7 +6,7 @@ import re
 
 from db import get_db
 from services import production_job_service, supplier_prices
-from services.supplier_product_identity import bottle_identity, bottle_key, nicotine_key
+from services.supplier_product_identity import bottle_identity, bottle_key, nicotine_key, packaging_count
 
 
 def buying_needs(inventory, recipes, nicotine_kind):
@@ -99,10 +99,7 @@ def catalogue_prices(needs):
             pack = Decimal(str(row["pack_volume_ml"] or 0))
         else:
             key = bottle_identity(*texts)
-            count = re.search(r"\b(?:pack of\s+(\d+)|(\d+)\s*(?:-\s*)?(?:packs?|pcs|pieces|bottles))\b", label, re.I)
-            if not count and re.search(r"\b(?:pack|case|box|bundle|sets?)\b", label, re.I):
-                continue
-            pack = Decimal(next(group for group in count.groups() if group)) if count else Decimal(1)
+            pack = Decimal(packaging_count(*texts) or 0)
         if key not in relevant or pack <= 0:
             continue
         need = relevant[key]

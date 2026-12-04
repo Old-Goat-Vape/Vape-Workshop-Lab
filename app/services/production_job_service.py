@@ -766,6 +766,7 @@ def sync_job_inventory_requirements(job_id: int) -> None:
 
 def _shared_stock_lots(db, ingredient_type: str, ingredient_id: int | None) -> list[dict[str, Any]]:
     """Shelf lots in consumption order, with stock and value expressed per ml."""
+    bulk_lots = []
     if ingredient_type == ING_FLAVOR and ingredient_id:
         where, value = "r.id = ?", ingredient_id
     elif ingredient_type in (ING_PG, ING_VG):
@@ -777,8 +778,8 @@ def _shared_stock_lots(db, ingredient_type: str, ingredient_id: int | None) -> l
         ).fetchone()
         if drum and drum["unit"] in ("g", "ml"):
             density = (PG_DENSITY if ingredient_type == ING_PG else VG_DENSITY) if drum["unit"] == "g" else 1.0
-            return [dict(id=drum["id"], available=drum["current_stock"] / density,
-                         units_per_ml=density, rate=0.0, bulk=True)]
+            bulk_lots.append(dict(id=drum["id"], available=drum["current_stock"] / density,
+                                  units_per_ml=density, rate=0.0, bulk=True))
         where, value = "r.brand = 'BASE' COLLATE NOCASE AND r.name = ? COLLATE NOCASE", base
     else:
         # The guide's nicotine target describes strength/carrier, not a specific shelf item.
@@ -790,7 +791,7 @@ def _shared_stock_lots(db, ingredient_type: str, ingredient_id: int | None) -> l
             ORDER BY l.id""",
         (value,),
     ).fetchall()
-    return [dict(id=row["id"], available=row["current_stock"], units_per_ml=1.0,
+    return bulk_lots + [dict(id=row["id"], available=row["current_stock"], units_per_ml=1.0,
                  rate=(row["cost_per_g"] or 0) * (row["density"] or 0) or row["cost_per_unit"] or 0, bulk=False)
             for row in rows]
 

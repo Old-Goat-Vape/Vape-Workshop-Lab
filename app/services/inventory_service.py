@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from functools import wraps
+from math import isfinite
 from typing import Any, Callable, Dict, List, Tuple
 
 from config.reference_category_infer import is_pg_free_extract
@@ -395,8 +396,22 @@ def build_library_index_view(
         item["ui_amount"] = intel["volume"] if view_type == "reference" else item.get("current_stock", 0)
         items.append(item)
 
+    bulk_stock, base_references = [], []
+    if view_type == "inventory" and current_cat == "Base" and not search_query:
+        db = get_db()
+        bulk_stock = db.execute(
+            "SELECT name, COALESCE(current_stock, 0) AS current_stock, unit "
+            "FROM global_stock WHERE name IN ('PG', 'VG') ORDER BY name"
+        ).fetchall()
+        base_references = db.execute(
+            "SELECT id, name FROM flavor_reference WHERE brand = 'BASE' AND name IN ('PG', 'VG') "
+            "AND category = 'Base' AND active = 1 ORDER BY name"
+        ).fetchall()
+
     return {
         "items": items,
+        "bulk_stock": bulk_stock,
+        "base_references": base_references,
         "view_type": view_type,
         "can_audit_catalogue": is_old_goat,
         "current_cat": current_cat,
@@ -486,25 +501,28 @@ def manual_add_stock(
     name: str,
     amount: float,
     unit: str,
+    category: str | None = None,
 ) -> Tuple[Dict[str, Any], int]:
-    intel = classify_and_parse(name, brand)
-    category = intel["category"]
-
-    ref_id = inventory_repo.fetch_reference_id_by_brand_name(brand=brand, name=name)
-    if ref_id:
-        inventory_repo.update_reference_category(ref_id, category)
-    else:
-        ref_id = inventory_repo.insert_reference(brand=brand, name=name, category=category)
-
-    existing_item_id = inventory_repo.find_active_library_item_by_reference(ref_id)
-    if existing_item_id:
-        inventory_repo.update_library_stock_delta_ml(reference_id=ref_id, delta_ml=float(amount))
-        item_id = existing_item_id
-    else:
-        item_id = inventory_repo.insert_library_item(reference_id=ref_id, current_stock=float(amount), unit=unit)
-
-    log_change(actor_id=actor_id, action="CREATE_ITEM", target_id=item_id, details=f"Initial Add: {brand} {name}")
-    get_db().commit()
+    if category not in {"Flavor", "Base", "Nicotine", "Hardware"}:
+        category = None
+    if not name or not isfinite(amount) or amount < 0 or unit not in {"ml", "g", "unit"}:
+        return {"status": "error", "message": "Enter an item name, a valid quantity and a unit."}, 400
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        ref_id = inventory_repo.fetch_reference_id_by_brand_name(brand=brand, name=name)
+        if ref_id:
+            category = inventory_repo.fetch_reference_basic(ref_id)["category"]
+        else:
+            category = category or classify_and_parse(name, brand)["category"]
+            ref_id = inventory_repo.insert_reference(brand=brand, name=name, category=category)
+        item_id = inventory_repo.add_stock_to_library_item(ref_id, amount, unit)
+        if item_id is None:
+            item_id = inventory_repo.insert_library_item(
+                reference_id=ref_id, current_stock=amount, unit=unit, status="In Use" if amount else "Empty",
+            )
+        log_change(actor_id=actor_id, action="CREATE_ITEM", target_id=item_id, details=f"Stock entered: {brand} {name}",
+                   qty_change=amount)
     return {"status": "success", "category": category, "item_id": item_id}, 200
 
 
@@ -518,19 +536,22 @@ def quick_add_stock(
     if not ref:
         return {"status": "error", "message": "Reference not found."}, 404
 
-    intel = classify_and_parse(ref["name"], ref["brand"])
-    user_size = (size or "").strip()
-    amount = float(user_size) if user_size and float(user_size) > 0 else float(intel["volume"])
+    unit = "unit" if ref["category"] == "Hardware" else "ml"
+    try:
+        amount = float(size or "")
+    except ValueError:
+        amount = 0
+    if not isfinite(amount) or amount <= 0 or (unit == "unit" and amount != int(amount)):
+        return {"status": "error", "message": f"Enter the quantity you have in {unit}."}, 400
 
-    existing_item_id = inventory_repo.find_active_library_item_by_reference(int(ref_id))
-    if existing_item_id:
-        inventory_repo.update_library_stock_delta_ml(reference_id=int(ref_id), delta_ml=float(amount))
-        item_id = existing_item_id
-    else:
-        item_id = inventory_repo.insert_library_item(reference_id=int(ref_id), current_stock=float(amount), unit=intel["unit"])
-
-    log_change(actor_id=actor_id, action="QUICK_ADD", target_id=item_id, details=f"Quick add {amount}", qty_change=amount)
-    get_db().commit()
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        item_id = inventory_repo.add_stock_to_library_item(int(ref_id), amount, unit)
+        if item_id is None:
+            item_id = inventory_repo.insert_library_item(reference_id=int(ref_id), current_stock=amount, unit=unit)
+        log_change(actor_id=actor_id, action="QUICK_ADD", target_id=item_id, details=f"Quick add {amount} {unit}",
+                   qty_change=amount)
     return {"status": "success", "added_amount": amount}, 200
 
 

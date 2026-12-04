@@ -24,6 +24,17 @@ def bottle_identity(*texts) -> str:
     return bottle_key(sizes.pop()) if len(sizes) == 1 else ""
 
 
+def packaging_count(*texts) -> int | None:
+    """Return the advertised count, or one for a listing sold individually."""
+    label = " ".join(str(text or "") for text in texts)
+    count = re.search(r"\b(?:pack of\s+(\d+)|(\d+)\s*(?:-\s*)?(?:packs?|pcs|pieces|bottles))\b", label, re.I)
+    if count:
+        return int(next(group for group in count.groups() if group)) or None
+    if re.search(r"\b(?:pack|case|box|bundle|sets?)\b", label, re.I):
+        return None
+    return 1
+
+
 def description_role(description, unit, channel) -> str:
     if unit == "each":
         return bottle_identity(description)
