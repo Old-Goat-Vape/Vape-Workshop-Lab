@@ -29,6 +29,7 @@
 {% set mix_nic_base = mf['nic_base_mg_ml'] if mf.get('nic_base_mg_ml') not in (none, '') else detail.facts_nic_base_mg_ml %}
 {% set mix_carrier = (mf.get('nicotine_carrier') or detail.facts_nicotine_carrier or 'PG')|upper %}
 {% set mix_version_id = mf.get('version_id') or active_version.id %}
+{% set quick_first = preferred_mix_mode == 'quick' and not guest_mode %}
 
 <div class="tvw-recipe-detail">
   {% set st = detail.status_code %}
@@ -125,7 +126,6 @@
 
     <div class="tvw-rd-hero-actions">
       <div class="tvw-rd-hero-primary">
-        {% set quick_first = preferred_mix_mode == 'quick' %}
         {% if not quick_first %}<a class="btn btn-warning tvw-rd-btn-guided" href="{{ url_for('auth.login') if guest_mode else '#mix-card' }}">Guided Mix{% if guest_mode %} · sign in{% endif %}</a>{% endif %}
         <button type="button" class="btn {{ 'btn-warning' if quick_first else 'btn-outline-light' }} tvw-rd-btn-quick js-quick-mix">Quick Mix</button>
         {% if quick_first %}<a class="btn btn-outline-light tvw-rd-btn-guided" href="#mix-card">Guided Mix setup</a>{% endif %}
@@ -314,7 +314,7 @@
 
         <p class="tvw-rd-panel-kicker">Mixing</p>
         <h2 class="tvw-rd-panel-title">Mix this recipe</h2>
-        <p class="small text-secondary mb-3">Targets for <strong>v{{ active_version.version_number }}</strong> — adjust below and choose Quick Mix for the amounts{% if not guest_mode %}, or Guided Mix for step-by-step pours{% endif %}.</p>
+        <p class="small text-secondary mb-3">Targets for <strong>v{{ active_version.version_number }}</strong> — adjust below. Guided Mix provides step-by-step assistance{% if guest_mode %} (sign in required){% endif %}; Quick Mix shows the calculated amounts.</p>
 
         {% if mix_errors %}
           <div class="alert alert-danger py-2 mb-3" id="mixErrorSummary" tabindex="-1" role="alert">
@@ -920,9 +920,19 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       line1.appendChild(document.createTextNode(who));
       if (item.mixer_badge) {
         const badge = document.createElement("span");
-        badge.className = "badge rounded-pill text-bg-warning tvw-mixer-badge ms-1";
-        badge.title = "Mixer badge";
-        badge.textContent = item.mixer_badge;
+        badge.className = "tvw-mixer-badge d-inline-flex align-items-center gap-1 ms-1";
+        badge.title = "Mixer rank";
+        const rankNames = ["Kid","Apprentice","Mixing Rookie","Mixer","Craftsman","Experienced Mixer","Artisan","Alchemist","Master Mixer","Old Goat"];
+        const rankNumber = rankNames.indexOf(item.mixer_badge) + 1;
+        if (rankNumber) {
+          const badgeIcon = document.createElement("img");
+          badgeIcon.src = {{ url_for('static', filename='img/ranks/rank-1.svg')|tojson }}.replace("rank-1.svg", "rank-" + rankNumber + ".svg");
+          badgeIcon.width = 26;
+          badgeIcon.height = 26;
+          badgeIcon.alt = "";
+          badge.appendChild(badgeIcon);
+        }
+        badge.appendChild(document.createTextNode(item.mixer_badge));
         line1.appendChild(badge);
       }
       const line2 = document.createElement("div");

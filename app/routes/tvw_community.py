@@ -109,7 +109,7 @@ def mixer_stats():
 @login_required
 def profile(username: str):
     db = get_db()
-    user = db.execute("""SELECT u.id,u.username,u.created_at,p.display_name,p.bio
+    user = db.execute("""SELECT u.id,u.username,p.display_name,p.bio
         FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
         WHERE u.username=? COLLATE NOCASE""", (username,)).fetchone()
     if not user:

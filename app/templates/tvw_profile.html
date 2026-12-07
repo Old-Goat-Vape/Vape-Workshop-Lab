@@ -6,7 +6,7 @@
   <header class="card card-body mb-4">
     <div class="d-flex align-items-center gap-3 flex-wrap">
       <img src="{{ url_for('static', filename='img/ranks/rank-' ~ rank.level ~ '.svg') }}" width="88" height="88" alt="{{ rank.name }} badge">
-      <div><p class="text-secondary mb-1">Level {{ rank.level }} · {{ rank.name }}</p><h1>{{ profile_user.display_name or profile_user.username }}</h1><p class="mb-0 text-secondary">@{{ profile_user.username }} · {{ rank.xp }} XP</p></div>
+      <div><p class="text-secondary mb-1">Level {{ rank.level }} · <span class="tvw-mixer-badge">{{ rank.name }}</span></p><h1>{{ profile_user.display_name or profile_user.username }}</h1><p class="mb-0 text-secondary">@{{ profile_user.username }} · {{ rank.xp }} XP</p></div>
     </div>
     {% if profile_user.bio %}<p class="mt-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ profile_user.bio }}</p>{% endif %}
     {% if rank.awarded_at %}<p class="mt-3 mb-0 text-warning">Founder's distinction · {{ rank.awarded_at[:10] }}{% if rank.reason %} · {{ rank.reason }}{% endif %}</p>{% endif %}
@@ -45,7 +45,7 @@
     <div class="d-flex flex-wrap gap-2 mb-4"><a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_my_mixes') }}">My mixes</a><a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_stash') }}">My stash</a></div>
   {% endif %}
   {% if founder %}
-    <section class="card card-body mb-4"><h2 class="h4">Founder's distinction</h2><form method="post"><input type="hidden" name="profile_token" value="{{ profile_token }}"><input type="hidden" name="action" value="{{ 'revoke' if rank.level==10 else 'award' }}"><label class="form-label" for="awardReason">Reason (optional)</label><input class="form-control mb-3" id="awardReason" name="reason" maxlength="500"><button class="btn btn-outline-warning">{{ 'Revoke Old Goat distinction' if rank.level==10 else 'Award Old Goat distinction' }}</button></form></section>
+    <section class="card card-body mb-4"><h2 class="h4">Founder's distinction</h2><p class="small text-secondary">The optional award reason is visible to other members.</p><form method="post"><input type="hidden" name="profile_token" value="{{ profile_token }}"><input type="hidden" name="action" value="{{ 'revoke' if rank.level==10 else 'award' }}"><label class="form-label" for="awardReason">Reason (optional)</label><input class="form-control mb-3" id="awardReason" name="reason" maxlength="500"><button class="btn btn-outline-warning">{{ 'Revoke Old Goat distinction' if rank.level==10 else 'Award Old Goat distinction' }}</button></form></section>
   {% endif %}
   <h2 class="h4">Recipes</h2><p class="text-secondary">{{ total }} recipe(s) visible to you.</p>
   {% for recipe in recipes %}<article class="card card-body mb-3"><h3 class="h5"><a href="{{ url_for('tvw_recipes.tvw_recipe_detail', slug=recipe.slug or recipe.id) }}">{{ recipe.name }}</a></h3>{{ recipe_awards(recipe.recipe_awards) }}<p class="mb-0 text-secondary">{{ recipe.visibility|capitalize }} · {{ recipe.status|replace('_',' ') }}</p></article>{% else %}<p>No recipes to show yet.</p>{% endfor %}
