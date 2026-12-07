@@ -198,6 +198,21 @@ def _wants_json_response() -> bool:
     )
 
 
+def is_guest_session() -> bool:
+    return "user_id" not in session and bool(session.get("guest_token"))
+
+
+def guest_or_login_required(f: F) -> F:
+    """Opt a public Calculator endpoint into guest access."""
+    member_view = login_required(f)
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        return f(*args, **kwargs) if is_guest_session() else member_view(*args, **kwargs)
+
+    return decorated_function
+
+
 def login_required(f: F) -> F:
     """Require an authenticated session."""
 

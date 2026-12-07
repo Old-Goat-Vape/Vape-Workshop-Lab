@@ -118,4 +118,15 @@
             </div>
         </div>
     </header>
+    {% elif guest_mode|default(false) %}
+    <header class="tvw-app-header">
+        <div class="tvw-shell d-flex flex-wrap gap-3 align-items-center justify-content-between py-2">
+            <a class="tvw-brand" href="{{ url_for('tvw_recipes.tvw_recipe_library') }}">The Vape Workshop</a>
+            <nav class="d-flex flex-wrap gap-2 align-items-center" aria-label="Guest navigation">
+                <a class="tvw-nav-link" href="{{ url_for('tvw_recipes.tvw_recipe_library') }}">Public recipes</a>
+                <a class="tvw-nav-link" href="{{ url_for('auth.login') }}">Sign in</a>
+                <a class="btn btn-sm btn-outline-warning" href="{{ url_for('auth.signup') }}">Create an account</a>
+            </nav>
+        </div>
+    </header>
     {% endif %}

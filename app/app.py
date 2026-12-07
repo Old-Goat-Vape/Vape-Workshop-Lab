@@ -266,6 +266,7 @@ def inject_global_data():
     Injects user session and Role Hierarchy into ALL templates.
     """
     data = {
+        "guest_mode": "user_id" not in session and bool(session.get("guest_token")),
         "user": None,
         "ROLE_HIERARCHY": ROLE_HIERARCHY,
         "lab_bridge_enabled": bool(app.config.get("TVW_ENABLE_LAB_MODULES")),

@@ -51,20 +51,25 @@
 <div class="tvw-recipe-library">
   <header class="tvw-lib-header">
     <div class="tvw-lib-header-main">
-      <h1 class="tvw-lib-title">Recipe Library</h1>
+      <h1 class="tvw-lib-title">{{ 'Public Recipe Library' if guest_mode else 'Recipe Library' }}</h1>
       <p class="tvw-lib-counts">
         <strong>{{ scope_counts.total }}</strong> recipes
-        · <strong>{{ scope_counts.mine }}</strong> mine
-        · <strong>{{ scope_counts.public }}</strong> community
+        {% if not guest_mode %}· <strong>{{ scope_counts.mine }}</strong> mine
+        · <strong>{{ scope_counts.public }}</strong> community{% endif %}
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+      {% if not guest_mode %}
       <a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_member_import') }}">Import CSV</a>
       <a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_export_recipes') }}">Export my recipes (CSV)</a>
+      {% endif %}
       <a class="btn btn-warning tvw-lib-create" href="{{ url_for('tvw_recipes.tvw_recipe_new') }}">Create recipe</a>
     </div>
   </header>
 
+  {% if guest_mode %}
+    <p class="text-secondary">Browsing as a guest. <a class="link-warning" href="{{ url_for('auth.signup') }}">Create an account</a> to keep a stash, save private recipes, comment, and record mixes.</p>
+  {% endif %}
   {% if viewer_is_old_goat %}
     <div class="tvw-lib-admin-notice" role="status">
       <span aria-hidden="true">⚙</span>
@@ -97,7 +102,7 @@
              id="tvwLibSearch"
              name="search"
              type="search"
-             placeholder="Search recipe names, authors, tags or flavours"
+             placeholder="{{ 'Search public recipes' if guest_mode else 'Search recipe names, authors, tags or flavours' }}"
              value="{{ filters.search }}"
              autocomplete="off">
       <button class="btn btn-warning tvw-lib-search-btn" type="submit">Search</button>
@@ -105,6 +110,7 @@
   </form>
 
   <div class="tvw-lib-scope-row">
+    {% if not guest_mode %}
     <nav class="tvw-lib-scope-tabs" aria-label="Recipe scope">
       <a class="tvw-lib-scope-tab{% if active_scope=='shared' %} is-active{% endif %}" href="{{ scope_href('shared') }}" {% if active_scope=='shared' %}aria-current="true"{% endif %}>Shared with me · {{ scope_counts.shared }}</a>
       <a class="tvw-lib-scope-tab{% if active_scope == 'all' %} is-active{% endif %}"
@@ -125,6 +131,7 @@
            {% if active_scope == 'private' %}aria-current="true"{% endif %}>Private recipes</a>
       {% endif %}
     </nav>
+    {% endif %}
     <button type="button"
             class="tvw-lib-filters-toggle"
             id="tvwLibFiltersToggle"
@@ -175,9 +182,9 @@
             <option value="updated" {% if filters.sort == 'updated' %}selected{% endif %}>Recently updated</option>
             <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest posted</option>
             <option value="rating" {% if filters.sort == 'rating' %}selected{% endif %}>Top rated</option>
-            <option value="favorites" {% if filters.sort == 'favorites' %}selected{% endif %}>Most favorited</option>
+            <option {% if guest_mode %}hidden disabled{% endif %} value="favorites" {% if filters.sort == 'favorites' %}selected{% endif %}>Most favorited</option>
             <option value="name" {% if filters.sort == 'name' %}selected{% endif %}>Name</option>
-            <option value="stash" {% if filters.sort == 'stash' %}selected{% endif %}>Stash availability</option>
+            <option {% if guest_mode %}hidden disabled{% endif %} value="stash" {% if filters.sort == 'stash' %}selected{% endif %}>Stash availability</option>
           </select>
         </div>
         <div class="col-12 col-md-4 col-lg-3">
@@ -187,6 +194,7 @@
             <option value="asc" {% if filters.dir == 'asc' %}selected{% endif %}>Oldest first</option>
           </select>
         </div>
+        {% if not guest_mode %}
         <div class="col-12 col-md-4 col-lg-3">
           <label class="form-label" for="filterBatchMl">Stash batch (ml)</label>
           <select class="form-select" name="batch_ml" id="filterBatchMl">
@@ -196,6 +204,7 @@
             {% endfor %}
           </select>
         </div>
+        {% endif %}
       </div>
       <div class="tvw-lib-filters-actions">
         <button class="btn btn-warning" type="submit">Apply filters</button>

@@ -79,7 +79,9 @@
           <span>{{ detail.category }} recipe</span>
           ·
         {% endif %}
-        {% if detail.is_imported %}
+        {% if recipe.created_as_guest %}
+          <span>By Guest</span>
+        {% elif detail.is_imported %}
           <span>Imported recipe</span>
           {% if detail.imported_source_label %}
             · Source: {{ detail.imported_source_label }}
@@ -123,8 +125,8 @@
 
     <div class="tvw-rd-hero-actions">
       <div class="tvw-rd-hero-primary">
-        <button type="submit" form="guidedMixForm" class="btn btn-warning tvw-rd-btn-guided js-guided-mix-submit">Start guided mix</button>
-        <button type="button" class="btn btn-outline-warning tvw-rd-btn-quick js-quick-mix">Quick mix</button>
+        <button type="button" class="btn btn-warning tvw-rd-btn-quick js-quick-mix">Quick Mix</button>
+        {% if not guest_mode %}<a class="btn btn-outline-light tvw-rd-btn-guided" href="#mix-card">Guided Mix setup</a>{% endif %}
       </div>
       <div class="tvw-rd-hero-secondary-row">
         {% if is_owner %}<a class="btn btn-outline-info" href="{{ url_for('tvw_recipes.tvw_recipe_sharing',recipe_id=recipe.id) }}">Share recipe</a>{% endif %}
@@ -135,21 +137,21 @@
         {% if can_cost_recipe and cost_calculator_url %}
           <a class="btn btn-outline-info" href="{{ cost_calculator_url }}">Cost this recipe</a>
         {% endif %}
-        <button type="button" class="btn btn-outline-warning tvw-rd-btn-icon" id="btnRecipeFavorite" data-favorited="{{ 1 if recipe_engagement.is_favorited else 0 }}" title="{{ 'Remove from favourites' if recipe_engagement.is_favorited else 'Save to favourites' }}" aria-label="{{ 'Remove from favourites' if recipe_engagement.is_favorited else 'Save to favourites' }}">
+        {% if not guest_mode %}<button type="button" class="btn btn-outline-warning tvw-rd-btn-icon" id="btnRecipeFavorite" data-favorited="{{ 1 if recipe_engagement.is_favorited else 0 }}" title="{{ 'Remove from favourites' if recipe_engagement.is_favorited else 'Save to favourites' }}" aria-label="{{ 'Remove from favourites' if recipe_engagement.is_favorited else 'Save to favourites' }}">
           {% if recipe_engagement.is_favorited %}★{% else %}☆{% endif %}
-        </button>
+        </button>{% endif %}
         <div class="dropdown">
           <button class="btn btn-outline-light dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">More</button>
           <ul class="dropdown-menu dropdown-menu-dark dropdown-menu-end">
             <li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_recipe_library') }}">Back to library</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_recipe_mix_logs', slug=(recipe.slug or recipe.id)) }}">Batch history</a></li>
-            <li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_my_mixes') }}">My mixes</a></li>
+            {% if not guest_mode %}<li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_recipe_mix_logs', slug=(recipe.slug or recipe.id)) }}">Batch history</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_my_mixes') }}">My mixes</a></li>{% endif %}
             {% if is_owner %}
               <li><a class="dropdown-item" href="{{ url_for('tvw_recipes.tvw_recipe_manage', recipe_id=recipe.id) }}">Manage recipe</a></li>
             {% endif %}
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item" href="#communityFeedback">Comments and suggestions</a></li>
-            <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#reportModal">Report recipe</button></li>
+            {% if not guest_mode %}<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#reportModal">Report recipe</button></li>{% endif %}
           </ul>
         </div>
       </div>
@@ -310,7 +312,7 @@
 
         <p class="tvw-rd-panel-kicker">Mixing</p>
         <h2 class="tvw-rd-panel-title">Mix this recipe</h2>
-        <p class="small text-secondary mb-3">Targets for <strong>v{{ active_version.version_number }}</strong> — adjust below, then start a guided pour or run a quick calculation.</p>
+        <p class="small text-secondary mb-3">Targets for <strong>v{{ active_version.version_number }}</strong> — adjust below and choose Quick Mix for the amounts{% if not guest_mode %}, or Guided Mix for step-by-step pours{% endif %}.</p>
 
         {% if mix_errors %}
           <div class="alert alert-danger py-2 mb-3" id="mixErrorSummary" tabindex="-1" role="alert">
@@ -359,8 +361,9 @@
         </div>
 
         <div class="tvw-rd-mix-actions">
-          <button class="btn btn-warning js-guided-mix-submit" type="submit" id="btnGuidedMix">Start guided mix</button>
-          <button class="btn btn-outline-warning js-quick-mix" type="button" id="btnQuickMix">Calculate quick mix</button>
+          <button class="btn btn-warning js-quick-mix" type="submit" id="btnQuickMix" formmethod="get"
+                  formaction="{{ url_for('tvw_recipes.tvw_recipe_detail', slug=recipe.slug or recipe.id, _anchor='mix-card') }}">Quick Mix</button>
+          {% if not guest_mode %}<button class="btn btn-outline-light js-guided-mix-submit" type="submit" id="btnGuidedMix">Start guided mix</button>{% endif %}
         </div>
         <p class="small text-secondary mt-2 mb-0" id="guidedMixSubmitStatus" hidden aria-live="polite">
           Starting mix…
@@ -422,7 +425,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
             <a href="https://thevapeworkshop.com/xf/forums/diy-e-liquid-calculators-recipes.130/" target="_blank" rel="noopener">Open DIY E-Liquid, Calculators &amp; Recipes</a>
           </details>
         {% endif %}
-        <div class="row g-2 mb-2">
+        {% if not guest_mode %}<div class="row g-2 mb-2">
           <div class="col-12">
             <label class="form-label small text-secondary mb-0" for="feedback_body">Main message</label>
             <textarea id="feedback_body" class="form-control" rows="4" placeholder="Ask a question, share tasting notes, or explain your suggestion…"></textarea>
@@ -450,6 +453,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
         </div>
         <button class="btn btn-sm btn-outline-light mb-3" type="button" id="btnSubmitFeedback">Post comment or suggestion</button>
         <p id="feedbackPostStatus" role="status" aria-live="polite"></p>
+        {% else %}<p><a class="link-warning" href="{{ url_for('auth.login') }}">Sign in to comment</a>.</p>{% endif %}
         <div id="feedbackList" class="vstack gap-3"></div>
       </div>
     </div>
@@ -462,7 +466,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       <h2 class="tvw-rd-panel-title">Community activity</h2>
       {% if recipe_engagement.is_community_public %}
         <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-          <button type="button" id="btnRecipeLike" class="btn btn-sm btn-outline-light{% if recipe_engagement.is_liked %} active{% endif %}" aria-pressed="{{ 'true' if recipe_engagement.is_liked else 'false' }}">Like recipe</button>
+          {% if not guest_mode %}<button type="button" id="btnRecipeLike" class="btn btn-sm btn-outline-light{% if recipe_engagement.is_liked %} active{% endif %}" aria-pressed="{{ 'true' if recipe_engagement.is_liked else 'false' }}">Like recipe</button>{% endif %}
           <span id="recipeLikeCount">{{ recipe_engagement.like_count }} {{ 'like' if recipe_engagement.like_count == 1 else 'likes' }}</span>
           <span class="text-secondary" aria-hidden="true">·</span>
           <span>Times mixed: {{ recipe_engagement.times_mixed }}</span>
@@ -477,7 +481,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
             No ratings yet
           {% endif %}
         </div>
-        <div class="tvw-rd-rating-controls">
+        {% if not guest_mode %}<div class="tvw-rd-rating-controls">
           <label class="small text-secondary mb-0 visually-hidden" for="recipeMyRating">Your rating</label>
           <select id="recipeMyRating" class="form-select form-select-sm">
             <option value="" {% if recipe_engagement.my_rating is none %}selected{% endif %}>Rate…</option>
@@ -486,7 +490,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
             {% endfor %}
           </select>
           <button type="button" class="btn btn-sm btn-outline-light" id="btnSaveRecipeRating">Save</button>
-        </div>
+        </div>{% endif %}
       </div>
       <div class="small text-secondary mt-2 mb-0" id="recipeEngagementHint"></div>
 
@@ -709,11 +713,12 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
           <dt>Total flavour</dt><dd>${fmtN(totals.total_flavor_percent, 2)}% · ${fmtN(totals.flavor_ml)} ml</dd>
         </dl>
         ${warnings.length ? `<div class="alert alert-warning py-2 mt-3 mb-0 small">${warnings.map(esc).join("<br>")}</div>` : ""}
-        <div class="tvw-quick-mix-actions mt-3">
+        {% if not guest_mode %}<div class="tvw-quick-mix-actions mt-3">
           <button type="button" class="btn btn-info" id="logQuickBatch">I’ve mixed this batch</button>
           <button type="submit" form="guidedMixForm" class="btn btn-outline-warning js-guided-mix-submit">Start guided mix with these settings</button>
         </div>
         <p class="small text-secondary mt-2 mb-0" id="quickBatchStatus" role="status">Record the batch when you finish mixing to start its steeping plan.</p>
+        {% else %}<p class="small mt-3 mb-0"><a class="link-warning" href="{{ url_for('auth.login') }}">Sign in to record mixes</a>.</p>{% endif %}
       </div>`;
   };
 
@@ -734,7 +739,12 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       guidedVersion.value = versionSelect.value;
     }
   };
-  guidedMixForm?.addEventListener("submit", () => {
+  guidedMixForm?.addEventListener("submit", (event) => {
+    if (!event.submitter?.classList.contains("js-guided-mix-submit")) {
+      event.preventDefault();
+      runQuickMix();
+      return;
+    }
     syncGuidedMixVersion();
     const status = document.getElementById("guidedMixSubmitStatus");
     if (status) status.hidden = false;
@@ -931,6 +941,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       }
       txt.appendChild(line2);
       row.appendChild(txt);
+      {% if not guest_mode %}
       const sel = addReasonSelect();
       const btn = document.createElement("button");
       btn.type = "button";
@@ -945,6 +956,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       });
       row.appendChild(sel);
       row.appendChild(btn);
+      {% endif %}
       feedbackList.appendChild(row);
     }
     if (!body.items.length) feedbackList.innerHTML = '<div class="text-secondary">No feedback yet for this version.</div>';
@@ -1009,7 +1021,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       renderQuickMixGui(body, t);
       const logButton = document.getElementById("logQuickBatch");
       const status = document.getElementById("quickBatchStatus");
-      logButton.addEventListener("click", async () => {
+      logButton?.addEventListener("click", async () => {
         if (quickMixPending) return;
         setQuickBusy(true);
         logButton.disabled = true;
@@ -1048,7 +1060,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
     }
   });
 
-  document.querySelectorAll(".js-quick-mix").forEach((btn) => {
+  document.querySelectorAll('.js-quick-mix[type="button"]').forEach((btn) => {
     btn.addEventListener("click", runQuickMix);
   });
 
@@ -1107,7 +1119,7 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
   renderFeedback().catch(() => {
     feedbackList.textContent = "Comments couldn’t load. Reload the recipe to try again.";
   });
-  renderStatusHistory();
+  {% if not guest_mode %}renderStatusHistory();{% endif %}
 })();
 </script>
 {% endblock %}

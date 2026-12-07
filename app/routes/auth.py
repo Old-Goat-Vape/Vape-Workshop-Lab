@@ -1,9 +1,10 @@
 from datetime import datetime
+from secrets import compare_digest, token_urlsafe
 
-from flask import Blueprint, render_template, request, redirect, url_for, session, flash, current_app
+from flask import Blueprint, render_template, request, redirect, url_for, session, flash, current_app, abort
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from utils.auth import login_required
+from utils.auth import is_guest_session, login_required
 from db import get_db
 from models import users_repo
 
@@ -70,7 +71,23 @@ def login():
 
         flash("Invalid credentials. Try again.", "danger")
 
+    if "guest_login_token" not in session:
+        session["guest_login_token"] = token_urlsafe(32)
     return render_template("login.html")
+
+
+@auth_bp.post("/login/guest")
+def login_as_guest():
+    if "user_id" in session:
+        return redirect(url_for("tvw_community.community_feed"))
+    expected = session.get("guest_login_token")
+    supplied = request.form.get("token", "")
+    if not expected or not compare_digest(expected.encode(), supplied.encode()):
+        abort(403)
+    if not is_guest_session():
+        session.clear()
+        session["guest_token"] = token_urlsafe(32)
+    return redirect(url_for("tvw_recipes.tvw_recipe_library"))
 
 
 @auth_bp.route("/forgot-password", methods=["GET", "POST"])

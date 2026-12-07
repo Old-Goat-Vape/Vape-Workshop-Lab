@@ -37,9 +37,10 @@
   {% endif %}
 
   <form enctype="multipart/form-data" method="post" action="{{ url_for('tvw_recipes.tvw_recipe_save') }}" id="recipeBuilderForm" novalidate>
+    {% if guest_mode %}<input type="hidden" name="guest_publish_token" value="{{ session.guest_token }}">{% endif %}
     {% if recipe %}<input type="hidden" name="recipe_id" value="{{ recipe.id }}">{% endif %}
     {% if practice_mode %}<input type="hidden" name="practice_mode" value="1">{% endif %}
-    <div class="tvw-rb-draft-bar"><span id="draftStatus" role="status">Drafts save in this browser on this device.</span><span id="draftRecovery" hidden><button type="button" id="restoreDraft" class="btn btn-outline-info">Restore draft</button> <button type="button" id="discardDraft" class="btn btn-outline-secondary">Discard draft</button></span></div>
+    {% if not guest_mode %}<div class="tvw-rb-draft-bar"><span id="draftStatus" role="status">Drafts save in this browser on this device.</span><span id="draftRecovery" hidden><button type="button" id="restoreDraft" class="btn btn-outline-info">Restore draft</button> <button type="button" id="discardDraft" class="btn btn-outline-secondary">Discard draft</button></span></div>{% endif %}
     <input type="hidden" name="target_ratio" id="targetRatioField" value="{{ ratio_val }}">
     <input type="hidden" name="calc_target_ml" id="calcTargetMlHidden" value="{{ fv.get('calc_target_ml', '60') }}">
     <input type="hidden" name="calc_target_nic" id="calcTargetNicHidden" value="{{ fv.get('calc_target_nic', '3') }}">
@@ -61,7 +62,10 @@
             </div>
             <div>
               <span class="tvw-rb-label">Visibility</span>
-              {% if privacy_locked %}
+              {% if guest_mode %}
+              <input type="hidden" name="visibility" value="public">
+              <p class="mb-0">This recipe will be public and credited to <strong>Guest</strong>. <a class="link-warning" href="{{ url_for('auth.signup') }}">Create an account</a> to keep recipes private and edit them later.</p>
+              {% elif privacy_locked %}
               <input type="hidden" name="visibility" value="{{ vis }}"><p>Visibility: <strong>{{ vis }}</strong> · Only the owner can change this.</p>
               {% elif vis == 'unlisted' and mode == 'edit' %}
               <input type="hidden" name="visibility" value="unlisted">
@@ -142,7 +146,7 @@
             <label class="tvw-rb-label mt-3" for="recipeNotes">Mixing notes &amp; version changes</label><textarea id="recipeNotes" name="notes" maxlength="20000" class="tvw-rb-textarea" rows="3" placeholder="Substitutions, steeping advice, or what changed this time…">{{ notes_val }}</textarea><small class="text-secondary">These notes are visible to anyone who can view your recipe. Community comments live on the saved recipe page.</small>
             <label class="tvw-rb-label mt-3" for="recipeTags">Extra tags</label><input id="recipeTags" name="tags" class="tvw-rb-input" value="{{ tags_val }}" placeholder="Separate tags with commas">
           </details>
-          <details class="tvw-rb-extra" {% if fv.get('private_notes') %}open{% endif %}><summary>My private notebook</summary><label class="tvw-rb-label" for="privateNotes">Only visible to you</label><textarea id="privateNotes" name="private_notes" maxlength="10000" class="tvw-rb-textarea" rows="3" placeholder="Experiments and ideas you want to keep to yourself…">{{ fv.get('private_notes','') }}</textarea></details>
+          {% if not guest_mode %}<details class="tvw-rb-extra" {% if fv.get('private_notes') %}open{% endif %}><summary>My private notebook</summary><label class="tvw-rb-label" for="privateNotes">Only visible to you</label><textarea id="privateNotes" name="private_notes" maxlength="10000" class="tvw-rb-textarea" rows="3" placeholder="Experiments and ideas you want to keep to yourself…">{{ fv.get('private_notes','') }}</textarea></details>{% endif %}
         </section>
       </div>
 
@@ -238,7 +242,7 @@
       <div class="tvw-rb-footer-actions">
         <a class="btn btn-outline-light" href="{{ url_for('tvw_recipes.tvw_recipe_library') }}">Cancel</a>
         <button type="submit" class="btn btn-warning tvw-rb-save" id="saveRecipeBtn">
-          {% if mode == 'edit' %}Save new version{% else %}Create recipe{% endif %}
+          {% if guest_mode %}Publish public guest recipe{% elif mode == 'edit' %}Save new version{% else %}Create recipe{% endif %}
         </button>
       </div>
     </footer>
@@ -281,7 +285,7 @@
     mode: {{ mode|tojson }},
     artworkOptions: {{ artwork_options|tojson }},
     defaultArtwork: {{ recipe_artwork()|tojson }},
-    draftKey: {{ ('tvw-recipe-draft:' ~ session.get('user_id') ~ ':' ~ (recipe.id if recipe else ('new-practice' if practice_mode else 'new')))|tojson }},
+    draftKey: {{ (none if guest_mode else 'tvw-recipe-draft:' ~ session.get('user_id') ~ ':' ~ (recipe.id if recipe else ('new-practice' if practice_mode else 'new')))|tojson }},
     flavourCatalog: {{ flavour_options|tojson }},
     flavourRequestUrl: {{ url_for('tvw_recipes.tvw_flavour_request')|tojson }},
     initialRows: [

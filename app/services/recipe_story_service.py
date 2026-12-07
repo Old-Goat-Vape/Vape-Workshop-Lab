@@ -97,4 +97,5 @@ def save(*, version_id, recipe_id, user_id, values, image=None, previous_version
         image = row['image_data'] if row else None
     db.execute('INSERT INTO recipe_stories(version_id,short_description,description,profiles_json,steep_days,image_data) VALUES(?,?,?,?,?,?)',
         (version_id,values['short_description'],values['description'],json.dumps(list(dict.fromkeys(values['profiles']))),int(values['steep_days']) if values['steep_days'] != '' else None,image))
-    db.execute('INSERT INTO recipe_private_notebooks(recipe_id,user_id,notes) VALUES(?,?,?) ON CONFLICT(recipe_id,user_id) DO UPDATE SET notes=excluded.notes', (recipe_id,user_id,values['private_notes']))
+    if user_id is not None:
+        db.execute('INSERT INTO recipe_private_notebooks(recipe_id,user_id,notes) VALUES(?,?,?) ON CONFLICT(recipe_id,user_id) DO UPDATE SET notes=excluded.notes', (recipe_id,user_id,values['private_notes']))

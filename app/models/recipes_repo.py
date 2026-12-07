@@ -1212,7 +1212,7 @@ def _tvw_library_select_sql(*, viewer_user_id: int | None) -> tuple[str, list[An
     if _table_has_column('recipe_stories', 'short_description'):
         story_select = "(SELECT short_description FROM recipe_stories WHERE version_id=rv.id) AS short_description, (SELECT image_data IS NOT NULL FROM recipe_stories WHERE version_id=rv.id) AS has_recipe_image, (SELECT profiles_json FROM recipe_stories WHERE version_id=rv.id) AS recipe_profiles_json,"
     sql = f"""
-    SELECT {story_select} r.id,
+    SELECT {story_select} r.id, r.created_as_guest,
            r.name,
            r.slug,
            r.status,
@@ -1638,7 +1638,7 @@ def update_recipe_image(*, recipe_id: int, image_path: str | None) -> None:
     )
 
 
-def insert_recipe(*, name: str, recipe_code: str, status: str, created_by: int) -> int:
+def insert_recipe(*, name: str, recipe_code: str, status: str, created_by: int | None, created_as_guest: bool = False) -> int:
     """Insert a recipe row.
 
     Empty ``recipe_code`` is stored as NULL. SQLite UNIQUE treats NULL as distinct,
@@ -1647,8 +1647,8 @@ def insert_recipe(*, name: str, recipe_code: str, status: str, created_by: int) 
     db = get_db()
     code = str(recipe_code or "").strip() or None
     cur = db.execute(
-        "INSERT INTO recipes (name, recipe_code, status, created_by) VALUES (?, ?, ?, ?)",
-        (name, code, status, created_by),
+        "INSERT INTO recipes (name, recipe_code, status, created_by, created_as_guest) VALUES (?, ?, ?, ?, ?)",
+        (name, code, status, created_by, int(created_as_guest)),
     )
     return int(cur.lastrowid)
 
