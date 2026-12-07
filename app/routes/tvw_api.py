@@ -17,7 +17,7 @@ from services import holdings_bridge_service
 from services import recognition_service
 from services import stash_service
 from services import tvw_mix_service
-from utils.auth import can_access_tvw_admin, is_old_goat_role, login_required, tvw_enforce_account_before_request
+from utils.auth import can_access_tvw_admin, is_old_goat_role, guest_or_login_required, is_guest_session, login_required, tvw_enforce_account_before_request
 from utils.guided_mix_perf import guided_mix_perf_span, json_byte_size, log_guided_step_complete_summary
 
 tvw_api_bp = Blueprint("tvw_api", __name__, url_prefix="/api")
@@ -323,7 +323,7 @@ def add_recipe_feedback(recipe_id: int):
 
 
 @tvw_api_bp.route("/recipes/<int:recipe_id>/feedback", methods=["GET"])
-@login_required
+@guest_or_login_required
 def list_recipe_feedback(recipe_id: int):
     denied = _gate_recipe_response(recipe_id)
     if denied:
@@ -776,7 +776,7 @@ def delete_stash_item(flavour_id: int):
 
 
 @tvw_api_bp.route("/mix/quick", methods=["POST"])
-@login_required
+@guest_or_login_required
 def quick_mix():
     data = request.get_json(silent=True) or {}
     uid = _current_user_id()
@@ -784,6 +784,8 @@ def quick_mix():
         mode = data.get("mode", "legacy")
         if mode not in ("legacy", "preview", "mixed"):
             raise ValueError("Choose whether to calculate or record a mixed batch.")
+        if is_guest_session() and mode == "mixed":
+            return jsonify(status="error", message="Sign in to record a batch."), 401
         batch_key = UUID(data.get("batch_key", "")).hex if mode == "mixed" else None
         recipe_id = int(data.get("recipe_id") or 0)
         denied = _gate_recipe_response(recipe_id)
@@ -915,7 +917,7 @@ def stash_flavour_search():
 
 
 @tvw_api_bp.route("/recipes/flavour-search", methods=["GET"])
-@login_required
+@guest_or_login_required
 def recipe_builder_flavour_search():
     query = (request.args.get("q") or "").strip()
     try:
@@ -927,7 +929,7 @@ def recipe_builder_flavour_search():
 
 
 @tvw_api_bp.route("/recipes/flavour-usage/<int:reference_id>", methods=["GET"])
-@login_required
+@guest_or_login_required
 def recipe_builder_flavour_usage(reference_id):
     from services.public_flavour_insights_service import builder_flavour_usage
     usage = builder_flavour_usage(reference_id)
@@ -947,7 +949,7 @@ def recipe_builder_flavour_usage(reference_id):
 
 
 @tvw_api_bp.route("/recipes/live-calc", methods=["POST"])
-@login_required
+@guest_or_login_required
 def recipe_builder_live_calc():
     """Live builder calc endpoint backed by shared core calculator."""
     data = request.get_json(silent=True) or {}

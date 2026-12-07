@@ -11,17 +11,17 @@
                     <div class="d-flex justify-content-center mb-3">
                         {% with logo_href = url_for('auth.login') %}{% include "partials/og_brand.html" %}{% endwith %}
                     </div>
-                    <div class="text-secondary small text-uppercase og-auth-sub">Authentication Required</div>
+                    <div class="text-secondary small text-uppercase og-auth-sub">Sign in to the Calculator</div>
                 </div>
 
                 <form action="{{ url_for('auth.login') }}" method="POST" class="vstack gap-3">
                     <div>
-                        <label for="username" class="form-label small text-uppercase text-secondary" style="letter-spacing: 1px;">Operator Identity</label>
+                        <label for="username" class="form-label small text-uppercase text-secondary" style="letter-spacing: 1px;">Username</label>
                         <input type="text" id="username" name="username" class="form-control form-control-lg bg-black border-secondary" placeholder="Username" autofocus required autocomplete="username">
                     </div>
 
                     <div>
-                        <label for="password" class="form-label small text-uppercase text-secondary" style="letter-spacing: 1px;">Security Key</label>
+                        <label for="password" class="form-label small text-uppercase text-secondary" style="letter-spacing: 1px;">Password</label>
                         <input type="password" id="password" name="password" class="form-control form-control-lg bg-black border-secondary" placeholder="••••••••" required autocomplete="current-password">
                     </div>
 
@@ -32,7 +32,7 @@
                         </label>
                     </div>
 
-                    <button type="submit" class="btn btn-warning btn-lg fw-bold text-uppercase og-btn-primary">Initialize Access</button>
+                    <button type="submit" class="btn btn-warning btn-lg fw-bold text-uppercase og-btn-primary">Sign in</button>
                 </form>
 
                 <p class="text-center mt-3 mb-0 small">
@@ -43,6 +43,13 @@
                     New here?
                     <a href="{{ url_for('auth.signup') }}" class="link-warning text-decoration-none fw-semibold">Create an account</a>
                 </p>
+
+                <hr class="my-4">
+                <form method="post" action="{{ url_for('auth.login_as_guest') }}" class="d-grid">
+                    <input type="hidden" name="token" value="{{ session.guest_login_token }}">
+                    <button type="submit" class="btn btn-outline-light">Sign in as guest</button>
+                </form>
+                <p class="small text-secondary mt-2 mb-0">Browse public recipes and use Quick Mix. Create an account for your stash, private recipes, comments, and mix history.</p>
 
                 {% with messages = get_flashed_messages(with_categories=true) %}
                     {% if messages %}

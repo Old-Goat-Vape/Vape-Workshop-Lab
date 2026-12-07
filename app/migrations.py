@@ -686,6 +686,7 @@ def run_startup_migrations() -> dict:
         ("recipes", "owner_user_id", "INTEGER"),
         ("recipes", "slug", "TEXT"),
         ("recipes", "visibility", "TEXT DEFAULT 'private'"),
+        ("recipes", "created_as_guest", "INTEGER NOT NULL DEFAULT 0"),
         ("recipes", "current_version_id", "INTEGER"),
         ("recipes", "created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
         ("recipes", "updated_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),

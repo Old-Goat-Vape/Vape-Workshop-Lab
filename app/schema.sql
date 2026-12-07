@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS recipes (
     recipe_code TEXT UNIQUE,
     status TEXT DEFAULT 'Experimental', 
     created_by INTEGER,
+    created_as_guest INTEGER NOT NULL DEFAULT 0,
     active INTEGER DEFAULT 1,
     FOREIGN KEY(created_by) REFERENCES users(id)
 );

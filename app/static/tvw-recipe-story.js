@@ -65,6 +65,12 @@
   for (const [id,value] of [['shakeVape','0'],['clearSteep','']]) byId(id).addEventListener('click',()=>{
     byId('steepDays').value = value; byId('steepDays').dispatchEvent(new Event('input',{bubbles:true}));
   });
+  if (!cfg.draftKey) {
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
+    return;
+  }
   const status = byId('draftStatus'), recovery = byId('draftRecovery');
   const names = ['name','short_description','description','private_notes','steep_days','tags','notes','status','visibility','main_profile'];
   const calcIds = ['calcTargetMl','calcTargetNic','calcPgRatio','calcVgRatio','calcNicBase','calcNicCarrier'];

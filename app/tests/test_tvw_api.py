@@ -2281,6 +2281,72 @@ class TVWApiTests(unittest.TestCase):
         self.assertEqual(items[0]["user_id"], 1)
         self.assertIn("id", items[0])
 
+    def _guest_client(self):
+        from bs4 import BeautifulSoup
+
+        client = flask_app.test_client()
+        self.assertEqual(client.post("/login/guest").status_code, 403)
+        login = BeautifulSoup(client.get("/login").data, "html.parser")
+        form = login.select_one('form[action="/login/guest"]')
+        self.assertIn("Sign in as guest", form.get_text(" ", strip=True))
+        response = client.post("/login/guest", data={"token": form.select_one('[name="token"]')["value"]})
+        self.assertEqual(response.location, "/recipes")
+        with client.session_transaction() as state:
+            self.assertNotIn("user_id", state)
+        return client
+
+    def test_guest_quick_mix_can_read_public_recipes_without_recording_a_batch(self):
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("UPDATE recipes SET current_version_id=1 WHERE id=1")
+            db.execute("INSERT INTO recipes (id,name,visibility,created_by) VALUES (2,'Secret test recipe','private',1)")
+            db.commit()
+        client = self._guest_client()
+        response = client.get("/recipes?visibility=private&mine=1&sort=stash")
+        self.assertIn(b"Public Recipe Library", response.data)
+        self.assertIn(b"Recipe1", response.data)
+        self.assertNotIn(b"Secret test recipe", response.data)
+        self.assertEqual(client.get("/recipes/2").status_code, 404)
+        self.assertEqual(client.post("/api/mix/quick", json={"recipe_id": 2, "mode": "preview"}).status_code, 404)
+        detail = client.get("/recipes/1")
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn(b'btn btn-warning tvw-rd-btn-quick', detail.data)
+        self.assertNotIn(b'id="btnGuidedMix"', detail.data)
+        quick_mix = client.post("/api/mix/quick", json={"recipe_id": 1, "target_ml": 30, "mode": "preview"})
+        self.assertEqual(quick_mix.status_code, 200)
+        self.assertEqual(client.post("/api/mix/quick", json={"recipe_id": 1, "mode": "mixed"}).status_code, 401)
+        for path in ("/api/stash", "/api/mix/history", "/api/mix/guided/sessions"):
+            self.assertEqual(client.get(path).status_code, 401)
+        self.assertEqual(client.post("/api/recipes/1/feedback", json={"body": "Guest comment"}).status_code, 401)
+        with flask_app.app_context():
+            self.assertEqual(get_db().execute("SELECT COUNT(*) FROM mix_sessions").fetchone()[0], 0)
+
+    def test_guest_recipe_is_public_and_has_no_account_owner(self):
+        from bs4 import BeautifulSoup
+
+        client = self._guest_client()
+        builder = BeautifulSoup(client.get("/recipes/new?guided=1").data, "html.parser")
+        self.assertIn("Publish public guest recipe", builder.get_text(" ", strip=True))
+        token = builder.select_one('input[name="guest_publish_token"]')["value"]
+        data = {
+            "name": "Guest Custard", "status": "wip", "visibility": "private",
+            "private_notes": "This must not be saved", "target_ratio": "70/30",
+            "calc_target_ml": "30", "calc_target_nic": "0", "calc_pg_ratio": "30", "calc_vg_ratio": "70",
+            "ingredient_id[]": "101", "ingredient_percent[]": "8",
+        }
+        self.assertEqual(client.post("/recipes/save", data=data).status_code, 403)
+        data["guest_publish_token"] = token
+        self.assertEqual(client.post("/recipes/save", data={**data, "recipe_id": "1"}).status_code, 403)
+        response = client.post("/recipes/save", data=data, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"By Guest", response.data)
+        with flask_app.app_context():
+            db = get_db()
+            recipe = db.execute("SELECT created_by, created_as_guest, visibility FROM recipes WHERE name='Guest Custard'").fetchone()
+            self.assertEqual(tuple(recipe), (None, 1, "public"))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recipe_private_notebooks").fetchone()[0], 0)
+        self.assertIn(b"Guest Custard", client.get("/recipes").data)
+
     def test_recipe_library_page_renders(self):
         with flask_app.app_context():
             db = get_db()

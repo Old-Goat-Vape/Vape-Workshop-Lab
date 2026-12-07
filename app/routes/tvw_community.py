@@ -26,6 +26,8 @@ def _tvw_community_account_gate():
 def community_home():
     if session.get("user_id"):
         return redirect(url_for("tvw_community.community_feed"))
+    if session.get("guest_token"):
+        return redirect(url_for("tvw_recipes.tvw_recipe_library"))
     return redirect(url_for("auth.login"))
 
 

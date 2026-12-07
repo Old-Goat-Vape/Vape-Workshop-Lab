@@ -151,7 +151,7 @@ def enrich_recipes_for_library_cards(
         else:
             recipe["library_visibility_pill"] = vis.title() or "Private"
         owner_display = owner if owner and owner.lower() != "unknown" else None
-        recipe["library_owner_label"] = owner_display
+        recipe["library_owner_label"] = "Guest" if recipe.get("created_as_guest") else owner_display
 
 
 def parse_pg_vg_from_ratio(ratio_str: Any) -> tuple[int, int]:

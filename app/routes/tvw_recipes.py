@@ -10,6 +10,8 @@ import sqlite3
 import secrets
 import uuid
 
+from secrets import compare_digest
+
 from flask import Blueprint, abort, current_app, flash, make_response, redirect, render_template, request, session, url_for, send_file
 
 from db import SQLITE_BUSY_USER_MESSAGE, is_sqlite_busy_error, sqlite_retry
@@ -33,6 +35,8 @@ from utils.auth import (
     can_access_tvw_admin,
     is_old_goat_role,
     can_access_private_costs,
+    guest_or_login_required,
+    is_guest_session,
     login_required,
     tvw_enforce_account_before_request,
 )
@@ -85,9 +89,9 @@ def _render_recipe_builder(
 
 
 @tvw_recipes_bp.route("/recipes/new")
-@login_required
+@guest_or_login_required
 def tvw_recipe_new():
-    if request.args.get('guided') == '1':
+    if not is_guest_session() and request.args.get('guided') == '1':
         from services.stash_recipe_guide_service import build_context, draft_rows
         context = build_context(user_id=int(session['user_id']), role=session.get('role'), username=session.get('username'))
         try:
@@ -120,7 +124,7 @@ def _next_version(last_version: str | None) -> str:
 
 
 @tvw_recipes_bp.route("/recipes", methods=["GET"])
-@login_required
+@guest_or_login_required
 def tvw_recipe_library():
     search = (request.args.get("search") or "").strip()
     status = (request.args.get("status") or "").strip().lower()
@@ -152,6 +156,12 @@ def tvw_recipe_library():
     mine_only = (request.args.get("mine") or "").strip() in ("1", "true", "yes")
     owner_user_id = uid if mine_only and uid is not None else None
     shared_only = request.args.get('shared') == '1'
+    if is_guest_session():
+        visibility = "public"
+        favorites_only = mine_only = shared_only = False
+        if sort_by in {"stash", "favorites"}:
+            sort_by = "updated"
+
 
     stash_meta: dict | None = None
     if sort_by == "stash":
@@ -531,6 +541,8 @@ def _render_recipe_detail(
         viewer_user_id=uid,
         viewer_is_old_goat=is_old_goat_role(session.get("role")),
     ):
+        if is_guest_session():
+            abort(404)
         flash("This recipe is unavailable.", "warning")
         return redirect(url_for("tvw_recipes.tvw_recipe_library"))
 
@@ -672,7 +684,7 @@ def _render_recipe_detail(
 
 
 @tvw_recipes_bp.route("/recipes/<slug>")
-@login_required
+@guest_or_login_required
 def tvw_recipe_detail(slug: str):
     return _render_recipe_detail(slug)
 
@@ -859,16 +871,25 @@ def tvw_recipe_edit(slug: str):
 
 
 @tvw_recipes_bp.route("/recipes/save", methods=["POST"])
-@login_required
+@guest_or_login_required
 def tvw_recipe_save():
     logger = logging.getLogger("tvw.recipe_save")
     req_id = uuid.uuid4().hex[:10]
-    user_id = int(session.get("user_id") or 0)
-    if users_repo.user_is_muted(user_id):
+    guest = is_guest_session()
+    user_id = None if guest else int(session["user_id"])
+    form = request.form
+    if guest:
+        token = form.get("guest_publish_token", "")
+        if not compare_digest(session["guest_token"].encode(), token.encode()) or form.get("recipe_id"):
+            abort(403)
+        form = form.copy()
+        form["visibility"] = "public"
+        form.pop("private_notes", None)
+    if user_id is not None and users_repo.user_is_muted(user_id):
         flash("Your account is muted. You cannot create or edit recipes.", "warning")
         return redirect(request.referrer or url_for("tvw_recipes.tvw_recipe_library"))
 
-    recipe_id_raw = (request.form.get("recipe_id") or "").strip()
+    recipe_id_raw = (form.get("recipe_id") or "").strip()
     is_edit = recipe_id_raw.isdigit()
     existing = None
     if is_edit:
@@ -892,14 +913,14 @@ def tvw_recipe_save():
     is_owner = bool(existing and existing.get("created_by") == user_id)
     try:
         payload = recipe_builder_service.parse_recipe_builder_form(
-            request.form, is_edit=is_edit, prefer_private=is_owner,
+            form, is_edit=is_edit, prefer_private=is_owner,
         )
         if existing and not is_owner and payload.visibility != str(existing.get("visibility") or "private").lower():
             abort(403, description="Only the recipe owner can change its visibility.")
         try:
             prepared_image = recipe_story_service.prepare_image(request.files.get('recipe_image'))
         except ValueError as image_error:
-            raise RecipeBuilderFormError({'recipe_image': str(image_error)}, values=recipe_builder_service.form_values_from_request(request.form), rows=recipe_builder_service.parse_flavour_rows(request.form)) from image_error
+            raise RecipeBuilderFormError({'recipe_image': str(image_error)}, values=recipe_builder_service.form_values_from_request(form), rows=recipe_builder_service.parse_flavour_rows(form)) from image_error
     except RecipeBuilderFormError as exc:
         recipe = existing
         active_version = None
@@ -946,6 +967,7 @@ def tvw_recipe_save():
                     recipe_code="",
                     status=status.upper(),
                     created_by=user_id,
+                    created_as_guest=guest,
                 )
                 slug = f"{_slugify(name)}-{saved_id}"
             else:
@@ -999,8 +1021,8 @@ def tvw_recipe_save():
         }
 
     def _builder_error_response(message: str):
-        values = recipe_builder_service.form_values_from_request(request.form)
-        rows = recipe_builder_service.parse_flavour_rows(request.form)
+        values = recipe_builder_service.form_values_from_request(form)
+        rows = recipe_builder_service.parse_flavour_rows(form)
         flavour_options = _editor_flavour_seed(
             [{"ingredient_id": r.get("ingredient_id")} for r in rows]
         )
@@ -1017,11 +1039,12 @@ def tvw_recipe_save():
     try:
         saved = sqlite_retry(_persist_recipe_save, attempts=15, base_delay_s=0.05)
         if recipe_id is None:
-            flash("Recipe created successfully.", "success")
+            flash("Public guest recipe published." if guest else "Recipe created successfully.", "success")
         else:
             flash(f"Saved as version {saved['version']}.", "success")
         draft_slot = recipe_id or ('new-practice' if request.form.get('practice_mode') == '1' else 'new')
-        session['recipe_builder_saved'] = {'recipe_id': saved['recipe_id'], 'draft_key': f'tvw-recipe-draft:{user_id}:{draft_slot}'}
+        if not guest:
+            session['recipe_builder_saved'] = {'recipe_id': saved['recipe_id'], 'draft_key': f'tvw-recipe-draft:{user_id}:{draft_slot}'}
         return redirect(url_for("tvw_recipes.tvw_recipe_detail", slug=saved["slug"]))
     except sqlite3.OperationalError as exc:
         logger.exception(
@@ -1453,12 +1476,12 @@ def tvw_stash():
 
 
 @tvw_recipes_bp.route('/recipes/image/<int:version_id>')
-@login_required
+@guest_or_login_required
 def tvw_recipe_image(version_id):
     from db import get_db
     version = recipes_repo.fetch_version(version_id)
     recipe = recipes_repo.fetch_recipe(version['recipe_id']) if version else None
-    if not recipe or not recipes_repo.can_view_recipe_in_tvw_community(dict(recipe), viewer_user_id=int(session['user_id']), viewer_is_old_goat=is_old_goat_role(session.get('role'))):
+    if not recipe or not recipes_repo.can_view_recipe_in_tvw_community(dict(recipe), viewer_user_id=session.get('user_id'), viewer_is_old_goat=is_old_goat_role(session.get('role'))):
         abort(404)
     row = get_db().execute('SELECT image_data FROM recipe_stories WHERE version_id=?', (version_id,)).fetchone()
     if not row or not row['image_data']:
