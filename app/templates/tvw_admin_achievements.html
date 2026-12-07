@@ -14,6 +14,7 @@
 <label class="d-block mt-3"><input type="checkbox" name="secret" value="1"> Secret until earned</label><button class="btn btn-warning mt-3">Create achievement</button></form></section>
 <h2 class="h4">Catalogue</h2>
 {% for a in definitions %}<article class="card card-body mb-3"><h3 class="h5">{{ a.name }}</h3><p>{{ a.rarity }} · {{ metrics[a.metric] }} · {{ a.threshold }}{% if a.secret %} · Secret{% endif %}{% if a.retired %} · Retired{% endif %}</p>
+{% if a.key=='founding-herd' %}<p>{{ herd_places.allocated }} of {{ herd_places.limit }} permanent places allocated. A deleted account does not free its number.</p>{% endif %}
 {% if not a.retired %}<form method="post" class="mb-2"><input type="hidden" name="achievement_token" value="{{ token }}"><input type="hidden" name="key" value="{{ a.key }}"><input type="hidden" name="action" value="retire"><button class="btn btn-outline-danger btn-sm">Retire (permanent)</button></form>
 {% if a.metric=='manual' %}<form method="post"><input type="hidden" name="achievement_token" value="{{ token }}"><input type="hidden" name="key" value="{{ a.key }}"><input type="hidden" name="action" value="grant"><label class="form-label">Member username<input class="form-control" name="username" required></label><button class="btn btn-outline-warning">Grant badge</button></form>{% endif %}{% endif %}</article>{% endfor %}
 </div>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from db import get_db
 from services.mixer_rank_service import is_founder
 
@@ -63,8 +64,37 @@ VALUES
 ('catalogue-helper','Catalogue Keeper','Contribute an independently approved catalogue addition.','Someone had to put the library in order.','uncommon','book','catalogue',1,0),
 ('wordsmith','The Wordsmith','Contribute an independently approved sensory descriptor.','There is finally a word for that.','uncommon','book','vocabulary',1,0),
 ('human-search-engine','The Human Search Engine','Contribute five independently approved sensory descriptors.','Apparently the dictionary needed an upgrade.','rare','gem','vocabulary',5,1),
-('founding-herd','The Founding Herd','Recognised by the founder for early beta participation.','You were here before the paint dried.','legacy','flag','manual',1,0);
+('founding-herd','The Founding Herd','Recognised by the founder for early beta participation. Permanently limited to 100 registered members.','You were here before the paint dried.','legacy','flag','manual',1,0);
+UPDATE achievement_definitions
+SET description='Recognised by the founder for early beta participation. Permanently limited to 100 registered members.'
+WHERE key='founding-herd' AND description NOT LIKE '%100 registered members%';
+CREATE TABLE IF NOT EXISTS founding_herd_serials (
+    serial INTEGER PRIMARY KEY CHECK (serial BETWEEN 1 AND 100),
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    username_snapshot TEXT NOT NULL,
+    awarded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    awarded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_founding_herd_live_user
+    ON founding_herd_serials(user_id) WHERE user_id IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS founding_herd_serials_cap
+BEFORE INSERT ON founding_herd_serials
+WHEN (SELECT COUNT(*) FROM founding_herd_serials) >= 100
+BEGIN
+    SELECT RAISE(ABORT, 'Founding Herd is limited to 100 members');
+END;
 """
+
+FOUNDING_HERD = "founding-herd"
+FOUNDING_HERD_LIMIT = 100
+# Guests have no user row. These names and roles are service, bot, or development
+# identities, not registered members. There is no separate account-kind column.
+SERVICE_USERNAMES = frozenset({"tvw_admin", "system", "guest", "bot"})
+SERVICE_ROLES = frozenset({"system", "bot", "guest", "development"})
+HUMAN_ROLES = frozenset({
+    "member", "moderator", "admin", "Master", "Old Goat",
+    "Kid", "Hand", "Mixer", "Ram", "Foreman",
+})
 
 def _founder(actor):
     if not is_founder(actor):
@@ -106,8 +136,161 @@ def retire(actor,key):
         if db.execute("UPDATE achievement_definitions SET retired=1 WHERE key=? AND retired=0",(key,)).rowcount:
             db.execute("INSERT INTO achievement_audit(actor_id,achievement_key,action) VALUES(?,?,'retire')",(actor,key))
 
+def _user_columns(db):
+    return {row[1] for row in db.execute("PRAGMA table_info(users)")}
+
+def _load_member(db, user_id):
+    columns = _user_columns(db)
+    banned = "is_banned" if "is_banned" in columns else "0"
+    suspended = "is_suspended" if "is_suspended" in columns else "0"
+    return db.execute(
+        f"""SELECT id, username, role, COALESCE(status,'Active') AS status,
+                   {banned} AS is_banned, {suspended} AS is_suspended
+            FROM users WHERE id=?""",
+        (user_id,),
+    ).fetchone()
+
+def is_genuine_member(row):
+    """Registered workshop member. Guests, bots, and service accounts are not eligible."""
+    if row is None:
+        return False
+    username = str(row["username"] or "").strip().lower()
+    role = str(row["role"] or "").strip()
+    if not username or username in SERVICE_USERNAMES or role in SERVICE_ROLES or role not in HUMAN_ROLES:
+        return False
+    if str(row["status"] or "Active").strip() != "Active":
+        return False
+    return not row["is_banned"] and not row["is_suspended"]
+
+def founding_places(db=None):
+    db = db or get_db()
+    allocated = db.execute("SELECT COUNT(*) FROM founding_herd_serials").fetchone()[0]
+    return {"allocated": allocated, "limit": FOUNDING_HERD_LIMIT}
+
+def _retire_herd_if_full(db, actor):
+    allocated = db.execute("SELECT COUNT(*) FROM founding_herd_serials").fetchone()[0]
+    if allocated < FOUNDING_HERD_LIMIT:
+        return
+    if db.execute(
+        "UPDATE achievement_definitions SET retired=1 WHERE key=? AND retired=0",
+        (FOUNDING_HERD,),
+    ).rowcount:
+        db.execute(
+            "INSERT INTO achievement_audit(actor_id,achievement_key,action) VALUES(?,?,'retire')",
+            (actor, FOUNDING_HERD),
+        )
+
+def _insert_serial(db, user_id, username, actor):
+    for _ in range(5):
+        serial = db.execute("SELECT COALESCE(MAX(serial),0)+1 FROM founding_herd_serials").fetchone()[0]
+        if serial > FOUNDING_HERD_LIMIT:
+            raise ValueError("The Founding Herd is limited to 100 members.")
+        try:
+            db.execute(
+                """INSERT INTO founding_herd_serials(serial, user_id, username_snapshot, awarded_by)
+                   VALUES(?,?,?,?)""",
+                (serial, user_id, username, actor),
+            )
+            return serial
+        except sqlite3.IntegrityError as exc:
+            if "limited to 100" in str(exc).lower():
+                raise ValueError("The Founding Herd is limited to 100 members.") from None
+            if db.execute("SELECT 1 FROM founding_herd_serials WHERE user_id=?", (user_id,)).fetchone():
+                return None
+    raise ValueError("The Founding Herd is limited to 100 members.")
+
+def _grant_founding_herd(db, actor, user_id):
+    """Allocate one permanent serial. The database trigger rejects a 101st insert."""
+    _founder(actor)
+    own_transaction = not db.in_transaction
+    if own_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    try:
+        awarded = _grant_founding_herd_locked(db, actor, user_id)
+        if own_transaction:
+            db.commit()
+        return awarded
+    except Exception:
+        if own_transaction:
+            db.rollback()
+        raise
+
+def _grant_founding_herd_locked(db, actor, user_id):
+    member = _load_member(db, user_id)
+    if not is_genuine_member(member):
+        raise ValueError("Only genuine registered members can join The Founding Herd.")
+    if db.execute(
+        "SELECT 1 FROM founding_herd_serials WHERE user_id=?",
+        (user_id,),
+    ).fetchone() or db.execute(
+        "SELECT 1 FROM achievement_unlocks WHERE user_id=? AND achievement_key=?",
+        (user_id, FOUNDING_HERD),
+    ).fetchone():
+        return False
+    if founding_places(db)["allocated"] >= FOUNDING_HERD_LIMIT:
+        raise ValueError("The Founding Herd is limited to 100 members.")
+    definition = db.execute(
+        "SELECT retired FROM achievement_definitions WHERE key=? AND metric='manual'",
+        (FOUNDING_HERD,),
+    ).fetchone()
+    if definition is None or definition["retired"]:
+        return False
+    serial = _insert_serial(db, user_id, str(member["username"]), actor)
+    if serial is None:
+        return False
+    db.execute(
+        """INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key,awarded_by)
+           SELECT ?,key,? FROM achievement_definitions WHERE key=? AND retired=0""",
+        (user_id, actor, FOUNDING_HERD),
+    )
+    db.execute(
+        """INSERT INTO achievement_audit(actor_id,achievement_key,action,target_user_id)
+           VALUES(?,?,'grant',?)""",
+        (actor, FOUNDING_HERD, user_id),
+    )
+    _retire_herd_if_full(db, actor)
+    return True
+
+def preserve_existing_founding_awards(db=None):
+    """Give serials to badges already awarded. Does not create awards.
+
+    users.created_at cannot order the beta: that column was added later, and SQLite
+    filled every existing account with the migration timestamp. Membership order is
+    therefore not reconstructed here.
+    """
+    db = db or get_db()
+    own_transaction = not db.in_transaction
+    if own_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    try:
+        rows = db.execute(
+            """SELECT a.user_id, a.unlocked_at, a.awarded_by
+               FROM achievement_unlocks a
+               WHERE a.achievement_key=?
+                 AND NOT EXISTS (
+                    SELECT 1 FROM founding_herd_serials s WHERE s.user_id=a.user_id)
+               ORDER BY a.unlocked_at, a.user_id""",
+            (FOUNDING_HERD,),
+        ).fetchall()
+        for row in rows:
+            member = _load_member(db, row["user_id"])
+            if not is_genuine_member(member):
+                continue
+            if founding_places(db)["allocated"] >= FOUNDING_HERD_LIMIT:
+                break
+            _insert_serial(db, row["user_id"], str(member["username"]), row["awarded_by"])
+        _retire_herd_if_full(db, None)
+        if own_transaction:
+            db.commit()
+    except Exception:
+        if own_transaction:
+            db.rollback()
+        raise
+
 def grant(actor,user_id,key):
     _founder(actor)
+    if key == FOUNDING_HERD:
+        return _grant_founding_herd(get_db(), actor, user_id)
     db=get_db()
     with db:
         changed=db.execute("""INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key,awarded_by)
@@ -141,7 +324,9 @@ def cabinet(user_id, *, own=False):
     """Only unlocked details are visible to other members. Unlocked secret details may be shown."""
     db=get_db()
     earned=[dict(row) for row in db.execute("""SELECT d.key,d.name,d.description,d.message,d.rarity,d.artwork,
-        d.retired,a.unlocked_at,p.position
+        d.retired,a.unlocked_at,p.position,
+        (SELECT s.serial FROM founding_herd_serials s
+            WHERE s.user_id=a.user_id AND a.achievement_key='founding-herd') AS serial
         FROM achievement_unlocks a JOIN achievement_definitions d ON d.key=a.achievement_key
         LEFT JOIN achievement_pins p ON p.user_id=a.user_id AND p.achievement_key=a.achievement_key
         WHERE a.user_id=? ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,))]

@@ -29,8 +29,9 @@ def run_startup_migrations() -> dict:
     db = get_db()
     from services.recognition_service import SCHEMA as recipe_awards_schema
     db.executescript(recipe_awards_schema)
-    from services.achievement_service import SCHEMA as achievement_schema
+    from services.achievement_service import SCHEMA as achievement_schema, preserve_existing_founding_awards
     db.executescript(achievement_schema)
+    preserve_existing_founding_awards(db)
     from services.recipe_story_service import SCHEMA as recipe_story_schema
     db.executescript(recipe_story_schema)
     from services.flavour_browse_service import SCHEMA as flavour_notebook_schema

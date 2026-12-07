@@ -811,4 +811,5 @@ def achievements():
         session["achievement_token"]=secrets.token_urlsafe(32)
     return render_template("tvw_admin_achievements.html",definitions=achievements_svc.definitions(actor),
                            rarities=achievements_svc.RARITIES,artworks=achievements_svc.ART,
-                           metrics=achievements_svc.METRICS,token=session["achievement_token"]),200,{"Cache-Control":"private, no-store"}
+                           metrics=achievements_svc.METRICS,token=session["achievement_token"],
+                           herd_places=achievements_svc.founding_places()),200,{"Cache-Control":"private, no-store"}
