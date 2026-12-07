@@ -287,7 +287,9 @@ class CatalogueBoundaryTests(unittest.TestCase):
         from scripts.sync_tvw_flavour_reference import sync_flavours
 
         source = os.path.join(self.temp_dir.name, "source.db")
-        with sqlite3.connect(self.db_path) as target, sqlite3.connect(source) as src:
+        target = sqlite3.connect(self.db_path)
+        src = sqlite3.connect(source)
+        try:
             target.backup(src)
             for fid, brand, name in [
                 (301, "CAP", "27 Fish"),
@@ -298,6 +300,10 @@ class CatalogueBoundaryTests(unittest.TestCase):
                     "INSERT INTO flavor_reference(id,brand,name,category,active) VALUES(?,?,?,'Flavor',1)",
                     (fid, brand, name),
                 )
+            src.commit()
+        finally:
+            target.close()
+            src.close()
         sync_flavours(source, self.db_path)
         again = sync_flavours(source, self.db_path)
         self.assertEqual(again["flavor_reference_created"], 0)
@@ -632,7 +638,8 @@ class CatalogueConsolidationTests(unittest.TestCase):
         ]
         failed = subprocess.run(apply, capture_output=True, text=True)
         self.assertNotEqual(failed.returncode, 0)
-        with sqlite3.connect(self.db_path) as db:
+        db = sqlite3.connect(self.db_path)
+        try:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM recipe_items").fetchone()[0], 3
             )
@@ -644,20 +651,29 @@ class CatalogueConsolidationTests(unittest.TestCase):
             )
             db.execute("DROP TRIGGER reject_last_stash")
             db.execute("DROP TRIGGER reject_last_stash_delete")
+            db.commit()
+        finally:
+            db.close()
         # Existing backup is never overwritten, even after an unsuccessful apply.
         self.assertNotEqual(
             subprocess.run(apply, capture_output=True, text=True).returncode, 0
         )
         apply[-1] = str(Path(self.temp_dir.name) / "second-backup.db")
         subprocess.run(apply, capture_output=True, text=True, check=True)
-        with sqlite3.connect(apply[-1]) as backup:
+        backup = sqlite3.connect(apply[-1])
+        try:
             self.assertEqual(
                 backup.execute("SELECT COUNT(*) FROM recipe_items").fetchone()[0], 3
             )
-        with sqlite3.connect(self.db_path) as db:
+        finally:
+            backup.close()
+        db = sqlite3.connect(self.db_path)
+        try:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM recipe_items").fetchone()[0], 1
             )
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":
