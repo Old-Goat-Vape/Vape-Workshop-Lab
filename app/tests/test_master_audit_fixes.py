@@ -5,8 +5,8 @@ from db import get_db
 from services import guided_mix_session_service as guided, production_job_service as production
 from tests.test_production_jobs import ProductionJobsPhase1Tests
 from routes.master_admin_console import master_admin_bp
-if "master_admin" not in flask_app.blueprints:
-    flask_app.register_blueprint(master_admin_bp)
+from tests.late_blueprint import register_test_blueprint
+register_test_blueprint(flask_app, master_admin_bp)
 
 class MasterAuditTests(unittest.TestCase):
     setUp = ProductionJobsPhase1Tests.setUp

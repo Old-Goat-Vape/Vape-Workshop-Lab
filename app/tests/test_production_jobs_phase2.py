@@ -36,9 +36,9 @@ class ProductionJobsPhase2Tests(unittest.TestCase):
         flask_app.config["TVW_ENABLE_LAB_MODULES"] = True
 
         from routes.production_jobs import production_jobs_bp
+        from tests.late_blueprint import register_test_blueprint
 
-        if "production_jobs" not in flask_app.blueprints:
-            flask_app.register_blueprint(production_jobs_bp)
+        register_test_blueprint(flask_app, production_jobs_bp)
 
         with flask_app.app_context():
             db = get_db()
