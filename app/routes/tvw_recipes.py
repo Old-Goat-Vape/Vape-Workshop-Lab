@@ -19,7 +19,7 @@ from models import recipes_repo, users_repo
 from services import flavour_request_service, guided_mix_session_service
 from services import guided_mix_start_service
 from services import recipe_library_discovery_service
-from services import recipe_library_presentation, recognition_service
+from services import recipe_library_presentation, recognition_service, mixer_rank_service
 from services import stash_service
 from services import recipe_sharing_service
 from services import what_can_i_make_service
@@ -652,6 +652,7 @@ def _render_recipe_detail(
         clear_draft_key = session.pop('recipe_builder_saved')['draft_key']
     return render_template(
         "tvw_recipe_detail.html",
+        preferred_mix_mode=mixer_rank_service.preferred_mode(uid),
         recipe_story=recipe_story_service.read(viewing_version_id),
         my_recipe_notes=recipe_story_service.private_notes(recipe['id'], uid),
         clear_draft_key=clear_draft_key,

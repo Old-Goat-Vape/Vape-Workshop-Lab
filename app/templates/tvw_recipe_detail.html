@@ -125,8 +125,10 @@
 
     <div class="tvw-rd-hero-actions">
       <div class="tvw-rd-hero-primary">
-        <button type="button" class="btn btn-warning tvw-rd-btn-quick js-quick-mix">Quick Mix</button>
-        {% if not guest_mode %}<a class="btn btn-outline-light tvw-rd-btn-guided" href="#mix-card">Guided Mix setup</a>{% endif %}
+        {% set quick_first = preferred_mix_mode == 'quick' %}
+        {% if not quick_first %}<a class="btn btn-warning tvw-rd-btn-guided" href="{{ url_for('auth.login') if guest_mode else '#mix-card' }}">Guided Mix{% if guest_mode %} · sign in{% endif %}</a>{% endif %}
+        <button type="button" class="btn {{ 'btn-warning' if quick_first else 'btn-outline-light' }} tvw-rd-btn-quick js-quick-mix">Quick Mix</button>
+        {% if quick_first %}<a class="btn btn-outline-light tvw-rd-btn-guided" href="#mix-card">Guided Mix setup</a>{% endif %}
       </div>
       <div class="tvw-rd-hero-secondary-row">
         {% if is_owner %}<a class="btn btn-outline-info" href="{{ url_for('tvw_recipes.tvw_recipe_sharing',recipe_id=recipe.id) }}">Share recipe</a>{% endif %}
@@ -361,9 +363,12 @@
         </div>
 
         <div class="tvw-rd-mix-actions">
-          <button class="btn btn-warning js-quick-mix" type="submit" id="btnQuickMix" formmethod="get"
+          {% if not quick_first %}
+            {% if guest_mode %}<a class="btn btn-warning" href="{{ url_for('auth.login') }}">Guided Mix · sign in</a>{% else %}<button class="btn btn-warning js-guided-mix-submit" type="submit" id="btnGuidedMix">Start Guided Mix</button>{% endif %}
+          {% endif %}
+          <button class="btn {{ 'btn-warning' if quick_first else 'btn-outline-light' }} js-quick-mix" type="submit" id="btnQuickMix" formmethod="get"
                   formaction="{{ url_for('tvw_recipes.tvw_recipe_detail', slug=recipe.slug or recipe.id, _anchor='mix-card') }}">Quick Mix</button>
-          {% if not guest_mode %}<button class="btn btn-outline-light js-guided-mix-submit" type="submit" id="btnGuidedMix">Start guided mix</button>{% endif %}
+          {% if quick_first and not guest_mode %}<button class="btn btn-outline-light js-guided-mix-submit" type="submit" id="btnGuidedMix">Start Guided Mix</button>{% endif %}
         </div>
         <p class="small text-secondary mt-2 mb-0" id="guidedMixSubmitStatus" hidden aria-live="polite">
           Starting mix…
