@@ -1,0 +1,4 @@
+.tvw-achievement-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:.75rem}
+.tvw-achievement{display:flex;flex-direction:column;align-items:center;text-align:center;gap:.3rem;border:1px solid currentColor;border-radius:.75rem;padding:.8rem;overflow-wrap:anywhere;color:#b5b9bd}
+.tvw-achievement--uncommon{color:#9bcba1}.tvw-achievement--rare{color:#9ac5ee}.tvw-achievement--epic{color:#c3acec}.tvw-achievement--legendary{color:#e4c66e}.tvw-achievement--legacy{color:#dcab88}
+.tvw-achievement span{color:var(--bs-body-color);font-size:.85rem}.tvw-achievement small{font-size:.75rem}.tvw-achievement--locked{border-style:dashed}.tvw-achievement--locked svg{opacity:.5}

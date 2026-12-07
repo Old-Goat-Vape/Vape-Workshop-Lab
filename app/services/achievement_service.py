@@ -1,0 +1,176 @@
+"""Persistent, versioned recognition. No purchase, batch-volume or frequency rewards."""
+from __future__ import annotations
+
+import re
+from db import get_db
+from services.mixer_rank_service import is_founder
+
+RARITIES = ("common", "uncommon", "rare", "epic", "legendary", "legacy")
+ART = ("shield", "book", "star", "gem", "flag", "skull")
+METRICS = {
+    "safety": "Safety assessment completed",
+    "catalogue": "Independently approved catalogue contributions",
+    "vocabulary": "Independently approved vocabulary contributions",
+    "manual": "Founder appointment",
+}
+# Only trusted server-side, fixed SQL; no executable admin-supplied conditions.
+QUERIES = {
+    "safety": "SELECT COUNT(*) FROM mixer_xp_events WHERE user_id=? AND event_key='safety-assessment-v1'",
+    "catalogue": "SELECT COUNT(DISTINCT identity_key) FROM flavour_requests WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id",
+    "vocabulary": "SELECT COUNT(DISTINCT resolved_id) FROM sensory_descriptor_suggestions WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id",
+}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS achievement_definitions (
+    key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    message TEXT NOT NULL,
+    rarity TEXT NOT NULL CHECK(rarity IN ('common','uncommon','rare','epic','legendary','legacy')),
+    artwork TEXT NOT NULL CHECK(artwork IN ('shield','book','star','gem','flag','skull')),
+    metric TEXT NOT NULL CHECK(metric IN ('safety','catalogue','vocabulary','manual')),
+    threshold INTEGER NOT NULL CHECK(threshold BETWEEN 1 AND 10000),
+    secret INTEGER NOT NULL CHECK(secret IN (0,1)),
+    retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS achievement_unlocks (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    achievement_key TEXT NOT NULL REFERENCES achievement_definitions(key),
+    unlocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    awarded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY(user_id,achievement_key)
+);
+CREATE TABLE IF NOT EXISTS achievement_pins (
+    user_id INTEGER NOT NULL,
+    achievement_key TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK(position BETWEEN 1 AND 3),
+    PRIMARY KEY(user_id,achievement_key),
+    UNIQUE(user_id,position),
+    FOREIGN KEY(user_id,achievement_key) REFERENCES achievement_unlocks(user_id,achievement_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS achievement_audit (
+    id INTEGER PRIMARY KEY,
+    actor_id INTEGER NOT NULL,
+    achievement_key TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_user_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT OR IGNORE INTO achievement_definitions
+(key,name,description,message,rarity,artwork,metric,threshold,secret)
+VALUES
+('safety-first','Safety First','Complete the safety assessment.','Common sense: surprisingly uncommon.','common','shield','safety',1,0),
+('catalogue-helper','Catalogue Keeper','Contribute an independently approved catalogue addition.','Someone had to put the library in order.','uncommon','book','catalogue',1,0),
+('wordsmith','The Wordsmith','Contribute an independently approved sensory descriptor.','There is finally a word for that.','uncommon','book','vocabulary',1,0),
+('human-search-engine','The Human Search Engine','Contribute five independently approved sensory descriptors.','Apparently the dictionary needed an upgrade.','rare','gem','vocabulary',5,1),
+('founding-herd','The Founding Herd','Recognised by the founder for early beta participation.','You were here before the paint dried.','legacy','flag','manual',1,0);
+"""
+
+def _founder(actor):
+    if not is_founder(actor):
+        raise PermissionError("Founder access required.")
+
+def definitions(actor):
+    _founder(actor)
+    return get_db().execute("SELECT * FROM achievement_definitions ORDER BY retired,name").fetchall()
+
+def create(actor, values):
+    _founder(actor)
+    key = values.get("key","").strip()
+    name = values.get("name","").strip()
+    description = values.get("description","").strip()
+    message = values.get("message","").strip()
+    rarity, art, metric = (values.get(k,"") for k in ("rarity","artwork","metric"))
+    try:
+        threshold = int(values.get("threshold","1"))
+    except (ValueError,TypeError):
+        raise ValueError("Invalid threshold.") from None
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",key)
+        or not 1<=len(name)<=80 or not 1<=len(description)<=500 or len(message)>300
+        or rarity not in RARITIES or art not in ART or metric not in METRICS
+        or not 1<=threshold<=10000 or (metric in ("manual","safety") and threshold!=1)):
+        raise ValueError("Check the identifier, text and supported unlock condition.")
+    db=get_db()
+    with db:
+        changed=db.execute("""INSERT OR IGNORE INTO achievement_definitions
+            (key,name,description,message,rarity,artwork,metric,threshold,secret)
+            VALUES(?,?,?,?,?,?,?,?,?)""",(key,name,description,message,rarity,art,metric,threshold,int(values.get("secret")=="1"))).rowcount
+        if not changed:
+            raise ValueError("That identifier already exists. Use a new one.")
+        db.execute("INSERT INTO achievement_audit(actor_id,achievement_key,action) VALUES(?,?,'create')",(actor,key))
+
+def retire(actor,key):
+    _founder(actor)
+    db=get_db()
+    with db:
+        if db.execute("UPDATE achievement_definitions SET retired=1 WHERE key=? AND retired=0",(key,)).rowcount:
+            db.execute("INSERT INTO achievement_audit(actor_id,achievement_key,action) VALUES(?,?,'retire')",(actor,key))
+
+def grant(actor,user_id,key):
+    _founder(actor)
+    db=get_db()
+    with db:
+        changed=db.execute("""INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key,awarded_by)
+           SELECT u.id,d.key,? FROM users u CROSS JOIN achievement_definitions d
+           WHERE u.id=? AND d.key=? AND d.metric='manual' AND d.retired=0""",(actor,user_id,key)).rowcount
+        if changed:
+            db.execute("INSERT INTO achievement_audit(actor_id,achievement_key,action,target_user_id) VALUES(?,?,'grant',?)",(actor,key,user_id))
+        return bool(changed)
+
+def refresh(user_id):
+    """Evaluate missing, active automatic achievements; only write if something qualifies."""
+    db=get_db()
+    candidates=db.execute("""SELECT d.key,d.metric,d.threshold FROM achievement_definitions d
+        WHERE d.retired=0 AND d.metric<>'manual' AND NOT EXISTS
+        (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)""",(user_id,)).fetchall()
+    if not candidates:
+        return []
+    counts={metric:db.execute(QUERIES[metric],(user_id,)).fetchone()[0] for metric in {d["metric"] for d in candidates}}
+    eligible=[d["key"] for d in candidates if counts[d["metric"]] >= d["threshold"]]
+    if not eligible:
+        return []
+    unlocked=[]
+    with db:
+        for key in eligible:
+            if db.execute("""INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key)
+                SELECT ?,key FROM achievement_definitions WHERE key=? AND retired=0""",(user_id,key)).rowcount:
+                unlocked.append(key)
+    return unlocked
+
+def cabinet(user_id, *, own=False):
+    """Only unlocked details are visible to other members. Unlocked secret details may be shown."""
+    db=get_db()
+    earned=[dict(row) for row in db.execute("""SELECT d.key,d.name,d.description,d.message,d.rarity,d.artwork,
+        d.retired,a.unlocked_at,p.position
+        FROM achievement_unlocks a JOIN achievement_definitions d ON d.key=a.achievement_key
+        LEFT JOIN achievement_pins p ON p.user_id=a.user_id AND p.achievement_key=a.achievement_key
+        WHERE a.user_id=? ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,))]
+    visible=[]
+    if own:
+        visible=[dict(row) for row in db.execute("""SELECT key,name,description,rarity,artwork
+            FROM achievement_definitions d WHERE d.secret=0 AND d.retired=0 AND NOT EXISTS
+            (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)
+            ORDER BY name""",(user_id,))]
+    return {"earned":earned,"locked":visible,"pinned":[a for a in earned if a["position"] is not None]}
+
+def save_pins(user_id, keys):
+    keys=list(keys)
+    if len(keys)>3 or len(set(keys))!=len(keys):
+        raise ValueError("Choose up to three different earned badges.")
+    db=get_db()
+    with db:
+        for key in keys:
+            if not db.execute("SELECT 1 FROM achievement_unlocks WHERE user_id=? AND achievement_key=?",(user_id,key)).fetchone():
+                raise ValueError("Only earned badges may be pinned.")
+        db.execute("DELETE FROM achievement_pins WHERE user_id=?",(user_id,))
+        db.executemany("INSERT INTO achievement_pins(user_id,achievement_key,position) VALUES(?,?,?)",
+                       [(user_id,key,i+1) for i,key in enumerate(keys)])
+
+def xp_history(user_id, limit=30):
+    """Private history; existing ledger and independently accepted contributions."""
+    return get_db().execute("""SELECT event_key AS label,xp,created_at AS occurred FROM mixer_xp_events WHERE user_id=?
+        UNION ALL SELECT 'Approved vocabulary contribution',25,COALESCE(reviewed_at,created_at)
+          FROM sensory_descriptor_suggestions WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id
+        UNION ALL SELECT 'Approved catalogue addition',25,MAX(COALESCE(reviewed_at,created_at))
+          FROM flavour_requests WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id GROUP BY identity_key
+        ORDER BY occurred DESC LIMIT ?""",(user_id,user_id,user_id,limit)).fetchall()

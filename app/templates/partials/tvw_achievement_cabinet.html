@@ -1,0 +1,32 @@
+{% macro achievement_badge(a,locked=false) %}
+  <article class="tvw-achievement tvw-achievement--{{ a.rarity }} {{ 'tvw-achievement--locked' if locked else '' }}">
+    <svg width="56" height="56" viewBox="0 0 80 80" aria-hidden="true">
+      <path d="M40 3 52 10 66 12 70 25 77 40 70 55 66 68 52 70 40 77 28 70 14 68 10 55 3 40 10 25 14 12 28 10Z" fill="#232529" stroke="currentColor" stroke-width="2"/>
+      <circle cx="40" cy="40" r="27" stroke="currentColor" fill="none" opacity=".5"/>
+      {% if a.artwork=='book' %}<path d="M20 26Q30 23 40 29Q50 23 60 26V53Q50 50 40 57Q30 50 20 53Z M40 29V57" fill="none" stroke="currentColor" stroke-width="3"/>
+      {% elif a.artwork=='gem' %}<path d="M22 29 40 20 58 29 60 40 40 60 20 40Z M20 40H60 M40 20V60" stroke="currentColor" fill="none" stroke-width="2.5"/>
+      {% elif a.artwork=='flag' %}<path d="M27 60V21H55L49 33 55 44H27" stroke="currentColor" fill="none" stroke-width="3"/>
+      {% elif a.artwork=='skull' %}<path d="M23 37A17 17 0 0 1 57 37Q57 48 49 51V59H31V51Q23 48 23 37Z" fill="currentColor"/><circle cx="32" cy="37" r="4" fill="#232529"/><circle cx="48" cy="37" r="4" fill="#232529"/>
+      {% elif a.artwork=='star' %}<path d="M40 18 46 33 63 34 50 45 54 62 40 53 26 62 30 45 17 34 34 33Z" fill="currentColor"/>
+      {% else %}<path d="M40 20 59 28 56 48 40 62 24 48 21 28Z M30 39 37 46 50 33" stroke="currentColor" fill="none" stroke-width="3"/>{% endif %}
+    </svg>
+    <strong>{{ a.name }}</strong><small>{{ a.rarity|capitalize }}{% if locked %} · Locked{% elif a.retired %} · Retired{% endif %}</small>
+    <span>{{ a.description }}</span>
+    {% if not locked %}<span class="fst-italic">{{ a.message }}</span>{% endif %}
+  </article>
+{% endmacro %}
+<link rel="stylesheet" href="{{ url_for('static',filename='tvw-achievements.css') }}">
+<section class="card card-body mb-4" aria-label="Achievement cabinet">
+  <h2 class="h4">Achievement cabinet</h2>
+  {% if newly_unlocked %}<div class="alert alert-info" role="status"><strong>New achievement unlocked</strong>{% for a in cabinet.earned if a.key in newly_unlocked %}<div>{{ a.name }} — {{ a.message }}</div>{% endfor %}</div>{% endif %}
+  {% if cabinet.pinned %}<h3 class="h6">Featured badges</h3><div class="tvw-achievement-grid mb-3">{% for a in cabinet.pinned %}{{ achievement_badge(a) }}{% endfor %}</div>{% endif %}
+  <p class="text-secondary">{{ cabinet.earned|length }} earned</p>
+  <div class="tvw-achievement-grid">{% for a in cabinet.earned %}{{ achievement_badge(a) }}{% else %}<p>No badges earned yet.</p>{% endfor %}</div>
+  {% if own and cabinet.earned %}<details class="mt-3"><summary>Choose up to three featured badges</summary>
+    <form method="post" class="mt-2"><input type="hidden" name="action" value="pins"><input type="hidden" name="profile_token" value="{{ profile_token }}">
+      {% for a in cabinet.earned %}<label class="d-block"><input type="checkbox" name="pin" value="{{ a.key }}"{% if a.position %} checked{% endif %}> {{ a.name }}</label>{% endfor %}
+      <button class="btn btn-outline-warning mt-2">Save featured badges</button>
+    </form></details>{% endif %}
+  {% if own and cabinet.locked %}<details class="mt-3"><summary>Other known achievements</summary><div class="tvw-achievement-grid mt-3">{% for a in cabinet.locked %}{{ achievement_badge(a,true) }}{% endfor %}</div></details>{% endif %}
+  {% if own %}<p class="small text-secondary mt-3 mb-0">Some achievements are secret. They appear here only after they have been earned.</p>{% endif %}
+</section>

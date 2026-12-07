@@ -37,7 +37,9 @@ def dashboard():
     _require_tvw_admin()
     counts = tvw_admin_repo.fetch_admin_dashboard_counts()
     recent = tvw_admin_repo.list_admin_audit_logs(limit=20)
-    return render_template("tvw_admin_dashboard.html", counts=counts, recent_logs=recent)
+    from services.mixer_rank_service import is_founder
+    return render_template("tvw_admin_dashboard.html", counts=counts, recent_logs=recent,
+                           achievement_founder=is_founder(session.get("user_id")))
 
 
 @tvw_admin_bp.route("/flavours")
@@ -772,3 +774,41 @@ def flavour_merge_batch():
     return render_template('tvw_admin_merge_batch.html', plans=plans, manufacturer=manufacturer,
         manufacturers=tvw_admin_repo.list_flavour_manufacturers(), can_merge=can_merge,
         batch_token=session['flavour_batch_token'], allow_active_mixes=allow_active_mixes), 200, {'Cache-Control': 'private, no-store'}
+
+
+@tvw_admin_bp.route("/achievements",methods=["GET","POST"])
+@login_required
+def achievements():
+    from services import achievement_service as achievements_svc, mixer_rank_service
+    from db import get_db
+    actor=int(session["user_id"])
+    if not mixer_rank_service.is_founder(actor):
+        abort(403)
+    if request.method=="POST":
+        expected=session.get("achievement_token","")
+        if not expected or not secrets.compare_digest(request.form.get("achievement_token","").encode(),expected.encode()):
+            abort(403)
+        try:
+            action=request.form.get("action")
+            if action=="create":
+                achievements_svc.create(actor,request.form)
+            elif action=="retire":
+                achievements_svc.retire(actor,request.form.get("key",""))
+            elif action=="grant":
+                user=get_db().execute("SELECT id FROM users WHERE username=? COLLATE NOCASE",(request.form.get("username","").strip(),)).fetchone()
+                if not user:
+                    raise ValueError("Member not found.")
+                if not achievements_svc.grant(actor,user["id"],request.form.get("key","")):
+                    raise ValueError("Already awarded, retired, or not a founder-appointed badge.")
+            else:
+                abort(400)
+        except ValueError as exc:
+            flash(str(exc),"warning")
+        else:
+            flash("Achievement catalogue updated.","success")
+        return redirect(url_for(".achievements"),code=303)
+    if "achievement_token" not in session:
+        session["achievement_token"]=secrets.token_urlsafe(32)
+    return render_template("tvw_admin_achievements.html",definitions=achievements_svc.definitions(actor),
+                           rarities=achievements_svc.RARITIES,artworks=achievements_svc.ART,
+                           metrics=achievements_svc.METRICS,token=session["achievement_token"]),200,{"Cache-Control":"private, no-store"}

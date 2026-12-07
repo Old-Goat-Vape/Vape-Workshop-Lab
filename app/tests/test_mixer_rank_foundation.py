@@ -15,6 +15,7 @@ class MixerRankFoundationTest(unittest.TestCase):
             CREATE TABLE users(id INTEGER PRIMARY KEY,role TEXT);
             INSERT INTO users VALUES(1,'member'),(2,'Old Goat'),(3,'admin'),(4,'Old Goat');
             CREATE TABLE sensory_descriptor_suggestions(requester_id INTEGER,status TEXT,reviewed_by INTEGER);
+            CREATE TABLE flavour_requests(requester_id INTEGER,identity_key TEXT,status TEXT,reviewed_by INTEGER);
         """)
         self.db.executescript(rank.SCHEMA)
         self.db_patch = patch.object(rank,"get_db",return_value=self.db)

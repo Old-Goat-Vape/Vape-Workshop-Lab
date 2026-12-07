@@ -4,7 +4,7 @@ import secrets
 
 from flask import abort, request, Blueprint, current_app, flash, jsonify, redirect, render_template, session, url_for
 
-from services import community_discovery_service, guided_mix_session_service, member_notification_service, recognition_service, mixer_rank_service
+from services import community_discovery_service, guided_mix_session_service, member_notification_service, recognition_service, mixer_rank_service, achievement_service
 from db import get_db, sqlite_retry
 from models import recipes_repo
 from utils.auth import (
@@ -145,6 +145,13 @@ def profile(username: str):
                 db.execute("""INSERT INTO mixer_preferences(user_id,mix_preference) VALUES(?,?)
                     ON CONFLICT(user_id) DO UPDATE SET mix_preference=excluded.mix_preference""",(uid,pref))
             flash("Profile updated.","success")
+        elif action == "pins":
+            if not own:
+                abort(403)
+            try:
+                achievement_service.save_pins(uid,request.form.getlist("pin"))
+            except ValueError as exc:
+                flash(str(exc),"warning")
         elif action == "safety":
             if not own:
                 abort(403)
@@ -157,6 +164,11 @@ def profile(username: str):
     page = max(1,request.args.get("page",1,type=int) or 1)
     recipes, total = recipes_repo.fetch_tvw_library(owner_user_id=uid,viewer_user_id=viewer,page=page,page_size=20)
     recognition_service.annotate_recipes(recipes,include_mixers=False)
+    if own:
+        newly_unlocked = sqlite_retry(lambda: achievement_service.refresh(uid))
+    else:
+        newly_unlocked = []
+    cabinet = achievement_service.cabinet(uid,own=own)
     rank = mixer_rank_service.progress(uid)
     safety_done = own and db.execute("SELECT 1 FROM mixer_xp_events WHERE user_id=? AND event_key='safety-assessment-v1'",(uid,)).fetchone() is not None
     return render_template("tvw_profile.html",profile_user=dict(user),recipes=recipes,
@@ -164,6 +176,8 @@ def profile(username: str):
                            activity=recipes_repo.fetch_mixer_activity_counts(uid) if own else None,
                            preference=mixer_rank_service.preference(uid) if own else None,
                            safety_done=safety_done,profile_token=session["profile_token"],
+                           cabinet=cabinet,newly_unlocked=newly_unlocked,
+                           xp_history=achievement_service.xp_history(uid) if own else [],
                            total=total,page=page,has_next=page*20<total), 200, {"Cache-Control":"private, no-store"}
 
 

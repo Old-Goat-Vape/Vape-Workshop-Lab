@@ -56,6 +56,8 @@ def ranks_for_users(user_ids):
     rows = db.execute(f"""
         SELECT u.id, COALESCE((SELECT SUM(xp) FROM mixer_xp_events WHERE user_id=u.id),0)
           + 25 * (SELECT COUNT(*) FROM sensory_descriptor_suggestions
+                   WHERE requester_id=u.id AND status='added' AND reviewed_by<>u.id)
+          + 25 * (SELECT COUNT(DISTINCT identity_key) FROM flavour_requests
                    WHERE requester_id=u.id AND status='added' AND reviewed_by<>u.id) AS xp,
           a.awarded_at, a.reason
         FROM users u LEFT JOIN mixer_founder_awards a ON a.user_id=u.id
