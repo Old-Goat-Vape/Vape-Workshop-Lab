@@ -128,6 +128,38 @@ class MixerStatsTests(unittest.TestCase):
         self.assertEqual(self.client.post("/profile/member1",data=dict(form,profile_token="bad")).status_code,403)
         self.assertEqual(self.client.post("/profile/Old%20Goat",data=form).status_code,403)
 
+    def test_guest_sees_guidance_and_quick_preview(self):
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["guest_token"]="test-guest"
+        response=self.client.get("/recipes/1")
+        self.assertEqual(response.status_code,200)
+        page=BeautifulSoup(response.data,"html.parser")
+        for selector in (".tvw-rd-hero-primary > .btn",".tvw-rd-mix-actions > .btn"):
+            buttons=page.select(selector)
+            self.assertEqual(len(buttons),2)
+            self.assertIn("Guided Mix",buttons[0].get_text(strip=True))
+            self.assertIn("sign in",buttons[0].get_text(strip=True))
+            self.assertEqual(buttons[0]["href"],"/login")
+            self.assertIn("Quick Mix",buttons[1].get_text(strip=True))
+        self.assertIsNone(page.select_one("#btnGuidedMix"))
+
+    def test_other_member_profile_hides_private_activity_and_edit_form(self):
+        with base.flask_app.app_context():
+            db=get_db()
+            db.execute("UPDATE recipes SET current_version_id=1,visibility='private' WHERE id=1")
+            db.commit()
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess.update(user_id=2,username="Old Goat",role="Old Goat")
+        response=self.client.get("/profile/member1")
+        self.assertEqual(response.status_code,200)
+        page=BeautifulSoup(response.data,"html.parser")
+        self.assertIsNone(page.select_one('[aria-label="Private activity"]'))
+        self.assertIsNone(page.select_one('#displayName'))
+        self.assertNotIn("Recipe1",page.get_text(" ",strip=True))
+        self.assertIn("no-store",response.headers["Cache-Control"])
+
     def test_founder_award_separate_from_role_and_password_reset_protection(self):
         with patch.dict("os.environ", {"TVW_FOUNDER_USER_ID":"2"}):
             with base.flask_app.app_context():
