@@ -86,6 +86,9 @@ class RecipeCostCalculatorIntegrationTests(unittest.TestCase):
             flask_app.register_blueprint(library_bp)
         if "mix" not in flask_app.blueprints:
             flask_app.register_blueprint(mix_bp)
+        from routes.production_jobs import production_jobs_bp
+        if "production_jobs" not in flask_app.blueprints:
+            flask_app.register_blueprint(production_jobs_bp)
         try:
             from routes.master_admin_console import master_admin_bp
         except Exception:
