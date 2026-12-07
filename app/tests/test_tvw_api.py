@@ -2374,7 +2374,7 @@ class TVWApiTests(unittest.TestCase):
         r = self.client.get("/recipes/recipe-one")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"Recipe1", r.data)
-        self.assertIn(b"Start guided mix", r.data)
+        self.assertIn(b"Start Guided Mix", r.data)
         self.assertIn(b"Ingredients", r.data)
         self.assertIn(b"Can make now", r.data)
         self.assertIn(b"View version history", r.data)
@@ -2395,7 +2395,7 @@ class TVWApiTests(unittest.TestCase):
             sess["role"] = "member"
         r = self.client.get("/recipes/recipe-one")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"Start guided mix", r.data)
+        self.assertIn(b"Start Guided Mix", r.data)
         self.assertNotIn(b"Owner controls", r.data)
         self.assertNotIn(b'data-status="wip"', r.data)
 
