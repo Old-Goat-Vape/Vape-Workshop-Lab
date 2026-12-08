@@ -292,7 +292,8 @@ def add_recipe_feedback(recipe_id: int):
         INSERT INTO recipe_feedback (recipe_id, recipe_version_id, author_user_id, feedback_type,
                                      body, score_overall, created_at, on_help_request)
         VALUES (?, ?, ?, ?, ?, ?, ?, (
-            SELECT UPPER(TRIM(COALESCE(status,'')))='HELP' AND LOWER(visibility)='public'
+            SELECT UPPER(TRIM(COALESCE(status,'')))='HELP'
+                   AND LOWER(COALESCE(visibility,'private'))='public'
             FROM recipes WHERE id=?
         ))
         """,
