@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from db import get_db
+from models import recipes_repo
 from services.mixer_rank_service import is_founder
 
 RARITIES = ("common", "uncommon", "rare", "epic", "legendary", "legacy")
@@ -14,6 +15,7 @@ METRICS = {
     "vocabulary": "Independently approved vocabulary contributions",
     "manual": "Founder appointment",
     "inactivity": "Built-in inactivity rule",
+    "starter": "Built-in workshop milestone",
 }
 # Only trusted server-side, fixed SQL; no executable admin-supplied conditions.
 QUERIES = {
@@ -95,6 +97,85 @@ FOUNDING_HERD_LIMIT = 100
 INACTIVITY_BADGE = "fuck-all-goat"
 INACTIVITY_DAYS = 30
 
+STARTER_BADGES = (
+    ("first-mix", "First Mix", "Record your first completed Quick Mix or Guided Mix.",
+     "Your first bottle is on the bench.", "common", "star"),
+    ("first-recipe", "First Recipe", "Save your first recipe.",
+     "You put the idea into a recipe.", "common", "book"),
+    ("stocking-the-shelf", "Stocking the Shelf", "Add your first flavour to your stash.",
+     "There's something on the shelf now.", "common", "gem"),
+    ("bench-notes", "Bench Notes", "Save tasting notes on a completed batch.",
+     "Future you will appreciate the notes.", "common", "book"),
+    ("back-for-seconds", "Back for Seconds", "Record a second completed batch of the same recipe.",
+     "That one earned another go.", "uncommon", "star"),
+    ("version-two", "Version Two", "Save a new version of one of your recipes after mixing it.",
+     "You mixed it. You changed it. That's how recipes get better.", "uncommon", "gem"),
+    ("out-in-the-open", "Out in the Open", "Publish your first recipe.",
+     "Your recipe is out in the workshop.", "common", "flag"),
+    ("second-opinion", "Second Opinion", "Mark one of your recipes as Help Needed.",
+     "Another pair of eyes never hurt.", "common", "shield"),
+    ("someone-mixed-your-shit", "Someone Mixed Your Shit", "Have another member record a completed batch of one of your public recipes.",
+     "Someone thought your recipe was worth a bottle.", "uncommon", "skull"),
+)
+
+_STARTER_KEYS = frozenset(badge[0] for badge in STARTER_BADGES)
+_RECORDED = recipes_repo.RECORDED_PERSONAL_MIX_SQL
+_BATCHES = "FROM mix_sessions ms LEFT JOIN batch_steeping bs ON bs.session_id=ms.id"
+_PERSONAL_MIX = f"ms.user_id=:user_id AND {_RECORDED}"
+_OWN_RECIPES = f"""
+    r.created_by=:user_id AND COALESCE(r.created_as_guest,0)=0
+    AND LOWER(COALESCE(r.library_type,'personal'))='personal'
+    AND {recipes_repo.tvw_recipe_analytics_predicate_sql()}
+    AND NOT EXISTS (SELECT 1 FROM recipe_references ref WHERE ref.recipe_id=r.id)
+    AND EXISTS (SELECT 1 FROM recipe_versions saved WHERE saved.recipe_id=r.id)
+"""
+_PUBLIC = "LOWER(COALESCE(r.visibility,'private'))='public'"
+_STARTER_RULES = {
+    "first-mix": f"SELECT 1 {_BATCHES} WHERE {_PERSONAL_MIX}",
+    "first-recipe": f"SELECT 1 FROM recipes r WHERE {_OWN_RECIPES}",
+    "stocking-the-shelf": "SELECT 1 FROM user_stash_items WHERE user_id=:user_id",
+    "bench-notes": f"""SELECT 1 {_BATCHES} WHERE {_PERSONAL_MIX}
+        AND EXISTS (SELECT 1 FROM batch_tastings t WHERE t.session_id=ms.id AND TRIM(t.notes)<>'')""",
+    "back-for-seconds": f"""SELECT 1 {_BATCHES} JOIN recipe_versions rv ON rv.id=ms.recipe_version_id
+        WHERE {_PERSONAL_MIX} AND rv.recipe_id IS NOT NULL
+        GROUP BY rv.recipe_id HAVING COUNT(*)>=2""",
+    "version-two": f"""SELECT 1 FROM recipes r
+        JOIN recipe_versions mixed ON mixed.recipe_id=r.id
+        JOIN mix_sessions ms ON ms.recipe_version_id=mixed.id
+        LEFT JOIN batch_steeping bs ON bs.session_id=ms.id
+        WHERE {_OWN_RECIPES} AND ms.user_id=:user_id AND {_RECORDED}
+        AND EXISTS (SELECT 1 FROM recipe_versions revision
+            WHERE revision.recipe_id=r.id AND revision.id>mixed.id
+            AND JULIANDAY(revision.created_at)>=JULIANDAY(
+                CASE ms.mode WHEN 'quick' THEN bs.mixed_at ELSE ms.completed_at END))""",
+    "out-in-the-open": f"SELECT 1 FROM recipes r WHERE {_OWN_RECIPES} AND {_PUBLIC}",
+    "second-opinion": f"""SELECT 1 FROM recipes r WHERE {_OWN_RECIPES}
+        AND (
+            EXISTS (SELECT 1 FROM recipe_status_updates s WHERE s.recipe_id=r.id
+                AND s.changed_by=:user_id AND UPPER(TRIM(s.to_status))='HELP')
+            OR ({_PUBLIC} AND UPPER(TRIM(r.status))='HELP' AND NOT EXISTS (
+                SELECT 1 FROM recipe_status_updates s WHERE s.recipe_id=r.id
+                AND UPPER(TRIM(s.to_status))='HELP'))
+        )""",
+    "someone-mixed-your-shit": f"""SELECT 1 FROM recipes r
+        JOIN recipe_versions rv ON rv.recipe_id=r.id
+        JOIN mix_sessions ms ON ms.recipe_version_id=rv.id
+        LEFT JOIN batch_steeping bs ON bs.session_id=ms.id
+        JOIN users mixer ON mixer.id=ms.user_id
+        WHERE {_OWN_RECIPES} AND {_PUBLIC} AND {_RECORDED}
+        AND mixer.id<>:user_id
+        AND LOWER(TRIM(mixer.username)) NOT IN ('guest','system','bot','tvw_admin','santa''s little helper')
+        AND LOWER(TRIM(mixer.role)) NOT IN ('guest','system','bot','development')""",
+}
+
+
+def seed_starter_badges(db):
+    # Like inactivity, built-in rules use the legacy storage discriminator.
+    # Fixed automatic keys are never exposed as founder appointments.
+    db.executemany("""INSERT OR IGNORE INTO achievement_definitions
+        (key,name,description,message,rarity,artwork,metric,threshold,secret)
+        VALUES(?,?,?,?,?,?,'manual',1,0)""", STARTER_BADGES)
+
 # Any surviving evidence of real use disqualifies the member, including attempts
 # and private work. The database is not an immutable historical activity ledger.
 INACTIVITY_ACTIVITY = (
@@ -136,6 +217,8 @@ def definitions(actor):
     for row in rows:
         if row["key"] == INACTIVITY_BADGE:
             row["metric"] = "inactivity"
+        elif row["key"] in _STARTER_KEYS:
+            row["metric"] = "starter"
     return rows
 
 def create(actor, values):
@@ -151,7 +234,7 @@ def create(actor, values):
         raise ValueError("Invalid threshold.") from None
     if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",key)
         or not 1<=len(name)<=80 or not 1<=len(description)<=500 or len(message)>300
-        or key == INACTIVITY_BADGE or rarity not in RARITIES or art not in ART
+        or key == INACTIVITY_BADGE or key in _STARTER_KEYS or rarity not in RARITIES or art not in ART
         or metric not in (*QUERIES, "manual")
         or not 1<=threshold<=10000 or (metric in ("manual","safety") and threshold!=1)):
         raise ValueError("Check the identifier, text and supported unlock condition.")
@@ -324,7 +407,7 @@ def preserve_existing_founding_awards(db=None):
 
 def grant(actor,user_id,key):
     _founder(actor)
-    if key == INACTIVITY_BADGE:
+    if key == INACTIVITY_BADGE or key in _STARTER_KEYS:
         return False
     if key == FOUNDING_HERD:
         return _grant_founding_herd(get_db(), actor, user_id)
@@ -371,14 +454,22 @@ def _inactivity_predicate(db, user_id):
 def refresh(user_id):
     """Evaluate missing, active automatic achievements; only write if something qualifies."""
     db=get_db()
-    candidates=db.execute("""SELECT d.key,d.metric,d.threshold FROM achievement_definitions d
-        WHERE d.retired=0 AND (d.metric<>'manual' OR d.key=?) AND NOT EXISTS
-        (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)""",(INACTIVITY_BADGE,user_id)).fetchall()
+    built_in_keys = (INACTIVITY_BADGE, *sorted(_STARTER_KEYS))
+    placeholders = ",".join("?" for _ in built_in_keys)
+    candidates=db.execute(f"""SELECT d.key,d.metric,d.threshold FROM achievement_definitions d
+        WHERE d.retired=0 AND (d.metric<>'manual' OR d.key IN ({placeholders})) AND NOT EXISTS
+        (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)""",
+        (*built_in_keys,user_id)).fetchall()
     if not candidates:
         return []
-    automatic = [d for d in candidates if d["key"] != INACTIVITY_BADGE]
+    automatic = [d for d in candidates if d["metric"] in QUERIES]
     counts={metric:db.execute(QUERIES[metric],(user_id,)).fetchone()[0] for metric in {d["metric"] for d in automatic}}
     eligible=[d["key"] for d in automatic if counts[d["metric"]] >= d["threshold"]]
+    starter_keys = [d["key"] for d in candidates if d["key"] in _STARTER_KEYS]
+    if starter_keys and is_genuine_member(_load_member(db, user_id)):
+        eligible.extend(key for key in starter_keys if db.execute(
+            f"SELECT EXISTS ({_STARTER_RULES[key]})", {"user_id": user_id},
+        ).fetchone()[0])
     predicate = None
     if any(d["key"] == INACTIVITY_BADGE for d in candidates):
         predicate = _inactivity_predicate(db, user_id)
@@ -406,7 +497,7 @@ def refresh(user_id):
     return unlocked
 
 def cabinet(user_id, *, own=False):
-    """Only unlocked details are visible to other members. Unlocked secret details may be shown."""
+    """Show the owner's private award only in their own cabinet."""
     db=get_db()
     earned=[dict(row) for row in db.execute("""SELECT d.key,d.name,d.description,d.message,d.rarity,d.artwork,
         d.retired,a.unlocked_at,p.position,
@@ -414,14 +505,17 @@ def cabinet(user_id, *, own=False):
             WHERE s.user_id=a.user_id AND a.achievement_key='founding-herd') AS serial
         FROM achievement_unlocks a JOIN achievement_definitions d ON d.key=a.achievement_key
         LEFT JOIN achievement_pins p ON p.user_id=a.user_id AND p.achievement_key=a.achievement_key
-        WHERE a.user_id=? ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,))]
+        WHERE a.user_id=? AND (? OR d.key<>?)
+        ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,own,INACTIVITY_BADGE))]
     visible=[]
     if own:
         visible=[dict(row) for row in db.execute("""SELECT key,name,description,rarity,artwork
             FROM achievement_definitions d WHERE d.secret=0 AND d.retired=0 AND NOT EXISTS
             (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)
             ORDER BY name""",(user_id,))]
-    return {"earned":earned,"locked":visible,"pinned":[a for a in earned if a["position"] is not None]}
+    pinnable = [a for a in earned if a["key"] != INACTIVITY_BADGE]
+    return {"earned":earned,"locked":visible,"pinnable":pinnable,
+            "pinned":[a for a in pinnable if a["position"] is not None]}
 
 def save_pins(user_id, keys):
     keys=list(keys)
@@ -430,6 +524,8 @@ def save_pins(user_id, keys):
     db=get_db()
     with db:
         for key in keys:
+            if key == INACTIVITY_BADGE:
+                raise ValueError("Private badges cannot be featured.")
             if not db.execute("SELECT 1 FROM achievement_unlocks WHERE user_id=? AND achievement_key=?",(user_id,key)).fetchone():
                 raise ValueError("Only earned badges may be pinned.")
         db.execute("DELETE FROM achievement_pins WHERE user_id=?",(user_id,))

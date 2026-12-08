@@ -1391,7 +1391,7 @@ def is_public_community_recipe(recipe_id: int) -> bool:
 
 
 # Both counts use the mix session as the unit, including a recovered two-bottle batch.
-_RECORDED_PERSONAL_MIX = """
+RECORDED_PERSONAL_MIX_SQL = """
     ms.abandoned_at IS NULL
     AND ms.production_job_id IS NULL
     AND NOT EXISTS (
@@ -1415,7 +1415,7 @@ def count_recorded_recipe_mixes(recipe_id: int) -> int:
         FROM recipe_versions rv
         JOIN mix_sessions ms ON ms.recipe_version_id = rv.id
         LEFT JOIN batch_steeping bs ON bs.session_id = ms.id
-        WHERE rv.recipe_id = ? AND ms.user_id IS NOT NULL AND {_RECORDED_PERSONAL_MIX}
+        WHERE rv.recipe_id = ? AND ms.user_id IS NOT NULL AND {RECORDED_PERSONAL_MIX_SQL}
         """,
         (recipe_id,),
     ).fetchone()
@@ -1440,7 +1440,7 @@ def fetch_mixer_activity_counts_for_users(user_ids: set[int]) -> dict[int, dict[
                COUNT(CASE WHEN ms.mode = 'guided' THEN 1 END) AS guided_mixes
         FROM mix_sessions ms
         LEFT JOIN batch_steeping bs ON bs.session_id = ms.id
-        WHERE ms.user_id IN ({marks}) AND {_RECORDED_PERSONAL_MIX}
+        WHERE ms.user_id IN ({marks}) AND {RECORDED_PERSONAL_MIX_SQL}
         GROUP BY ms.user_id
         """,
         ids,

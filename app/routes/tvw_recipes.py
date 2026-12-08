@@ -960,7 +960,7 @@ def tvw_recipe_save():
         """Atomic create/update: recipe + community fields + version + items + tags."""
         nonlocal stage
         saved_id = recipe_id
-        with recipes_repo.transaction():
+        with recipes_repo.transaction() as db:
             if saved_id is None:
                 stage = "insert-recipe"
                 saved_id = recipes_repo.insert_recipe(
@@ -1011,6 +1011,14 @@ def tvw_recipe_save():
             recipes_repo.insert_recipe_items(version_id=version_id, items=items)
             stage = "update-current-version"
             recipes_repo.set_current_version(recipe_id=saved_id, version_id=version_id)
+            previous_status = (existing.get("status") or "") if existing else ""
+            if not guest and (existing is None or is_owner) and status == "help" and previous_status.lower() != "help":
+                db.execute(
+                    """INSERT INTO recipe_status_updates
+                       (recipe_id, recipe_version_id, from_status, to_status, changed_by)
+                       VALUES (?, ?, ?, 'HELP', ?)""",
+                    (saved_id, version_id, previous_status, user_id),
+                )
             stage = "save-tags"
             recipes_repo.replace_recipe_tags(recipe_id=saved_id, tags=tags)
             stage = "commit"

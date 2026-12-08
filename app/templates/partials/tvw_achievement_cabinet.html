@@ -25,9 +25,9 @@
   {% if cabinet.pinned %}<h3 class="h6">Featured badges</h3><div class="tvw-achievement-grid mb-3">{% for a in cabinet.pinned %}{{ achievement_badge(a) }}{% endfor %}</div>{% endif %}
   <p class="text-secondary">{{ cabinet.earned|length }} earned</p>
   <div class="tvw-achievement-grid">{% for a in cabinet.earned %}{{ achievement_badge(a) }}{% else %}<p>No badges earned yet.</p>{% endfor %}</div>
-  {% if own and cabinet.earned %}<details class="mt-3"><summary>Choose up to three featured badges</summary>
+  {% if own and cabinet.pinnable %}<details class="mt-3"><summary>Choose up to three featured badges</summary>
     <form method="post" class="mt-2"><input type="hidden" name="action" value="pins"><input type="hidden" name="profile_token" value="{{ profile_token }}">
-      {% for a in cabinet.earned %}<label class="d-block"><input type="checkbox" name="pin" value="{{ a.key }}"{% if a.position %} checked{% endif %}> {{ a.name }}</label>{% endfor %}
+      {% for a in cabinet.pinnable %}<label class="d-block"><input type="checkbox" name="pin" value="{{ a.key }}"{% if a.position %} checked{% endif %}> {{ a.name }}</label>{% endfor %}
       <button class="btn btn-outline-warning mt-2">Save featured badges</button>
     </form></details>{% endif %}
   {% if own and cabinet.locked %}<details class="mt-3"><summary>Other known achievements</summary><div class="tvw-achievement-grid mt-3">{% for a in cabinet.locked %}{{ achievement_badge(a,true) }}{% endfor %}</div></details>{% endif %}
