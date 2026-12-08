@@ -1,0 +1,21 @@
+{% extends "base_public.html" %}
+{% block title %}Achievement management{% endblock %}
+{% block content %}
+<div class="tvw-page"><h1>Achievement management</h1><p class="text-secondary">Founder only. New definitions are evaluated against existing qualifying records when a member visits their profile. Retiring a badge preserves existing unlocks. Identifiers and conditions are immutable once created.</p>
+<section class="card card-body mb-4"><h2 class="h4">Create a badge</h2>
+<form method="post"><input type="hidden" name="achievement_token" value="{{ token }}"><input type="hidden" name="action" value="create">
+{% for key,label,maxlen in [('key','Unique identifier (lowercase letters, digits and hyphens)',64),('name','Badge name',80),('description','Description',500),('message','Unlock message',300)] %}
+<label class="form-label mt-2" for="a-{{ key }}">{{ label }}</label><input class="form-control" id="a-{{ key }}" name="{{ key }}" maxlength="{{ maxlen }}"{% if key!='message' %} required{% endif %}>
+{% endfor %}
+<label class="form-label mt-2" for="a-rarity">Rarity</label><select class="form-select" id="a-rarity" name="rarity">{% for r in rarities %}<option>{{ r }}</option>{% endfor %}</select>
+<label class="form-label mt-2" for="a-art">Artwork</label><select class="form-select" id="a-art" name="artwork">{% for a in artworks %}<option>{{ a }}</option>{% endfor %}</select>
+<label class="form-label mt-2" for="a-metric">Unlock condition</label><select class="form-select" id="a-metric" name="metric">{% for key,label in metrics.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+<label class="form-label mt-2" for="a-threshold">Threshold (1 for manual or safety)</label><input class="form-control" id="a-threshold" name="threshold" type="number" min="1" max="10000" value="1" required>
+<label class="d-block mt-3"><input type="checkbox" name="secret" value="1"> Secret until earned</label><button class="btn btn-warning mt-3">Create achievement</button></form></section>
+<h2 class="h4">Catalogue</h2>
+{% for a in definitions %}<article class="card card-body mb-3"><h3 class="h5">{{ a.name }}</h3><p>{{ a.rarity }} · {{ metrics[a.metric] }} · {{ a.threshold }}{% if a.secret %} · Secret{% endif %}{% if a.retired %} · Retired{% endif %}</p>
+{% if a.key=='founding-herd' %}<p>{{ herd_places.allocated }} of {{ herd_places.limit }} permanent places allocated. A deleted account does not free its number.</p>{% endif %}
+{% if not a.retired %}<form method="post" class="mb-2"><input type="hidden" name="achievement_token" value="{{ token }}"><input type="hidden" name="key" value="{{ a.key }}"><input type="hidden" name="action" value="retire"><button class="btn btn-outline-danger btn-sm">Retire (permanent)</button></form>
+{% if a.metric=='manual' %}<form method="post"><input type="hidden" name="achievement_token" value="{{ token }}"><input type="hidden" name="key" value="{{ a.key }}"><input type="hidden" name="action" value="grant"><label class="form-label">Member username<input class="form-control" name="username" required></label><button class="btn btn-outline-warning">Grant badge</button></form>{% endif %}{% endif %}</article>{% endfor %}
+</div>
+{% endblock %}

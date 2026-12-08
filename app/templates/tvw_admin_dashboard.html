@@ -8,6 +8,7 @@
     <div class="d-flex gap-2 flex-wrap">
       <a class="btn btn-sm btn-outline-warning" href="{{ url_for('tvw_admin.sensory_suggestions') }}">Sensory Lab suggestions{% if pending_sensory_suggestions %} ({{ pending_sensory_suggestions }}){% endif %}</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.flavour_requests') }}">Flavour requests</a>
+      {% if achievement_founder %}<a class="btn btn-sm btn-outline-warning" href="{{ url_for('tvw_admin.achievements') }}">Achievements</a>{% endif %}
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.user_moderation') }}">Users</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.content_reports_queue') }}">Reports</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.community_moderation') }}">Community UGC</a>

@@ -16,6 +16,7 @@
     {% elif rank.level == 9 %}<p class="mt-3 mb-0">Highest earnable rank achieved.</p>{% endif %}
     <p class="small text-secondary mt-2 mb-0">Experience rank is separate from account permissions. Kid denotes an adult beginner, not age.</p>
   </header>
+  {% include "partials/tvw_achievement_cabinet.html" %}
   {% if own %}
     <section class="row g-3 mb-4" aria-label="Private activity">
       {% for label,count in [('Completed mixes',activity.quick_mixes+activity.guided_mixes),('Recipes created',activity.recipes_created),('Guided mixes',activity.guided_mixes),('Quick mixes',activity.quick_mixes)] %}
@@ -32,7 +33,10 @@
       </form>
     </section>
     <section class="card card-body mb-4"><h2 class="h4">Learning and contributions</h2>
-      <p>XP recognises knowledge and verified contributions, not how much or how often you mix. Approved new vocabulary contributions receive 25 XP.</p>
+      <p>XP recognises knowledge and verified contributions, not how much or how often you mix. Approved new vocabulary and catalogue contributions receive 25 XP each.</p>
+      <details class="mb-3"><summary>Recent XP history</summary>
+        <ul class="list-group list-group-flush mt-2">{% for event in xp_history %}<li class="list-group-item d-flex justify-content-between gap-2"><span>{{ 'Safety assessment' if event.label=='safety-assessment-v1' else event.label }}<small class="d-block text-secondary">{{ event.occurred }}</small></span><strong>+{{ event.xp }} XP</strong></li>{% else %}<li class="list-group-item">No XP recorded yet.</li>{% endfor %}</ul>
+      </details>
       {% if safety_done %}<p class="mb-0">Safety assessment completed · 50 XP</p>{% else %}
       <details><summary>Safety assessment · 50 XP (once)</summary>
         <form method="post" class="mt-3"><input type="hidden" name="profile_token" value="{{ profile_token }}"><input type="hidden" name="action" value="safety">
