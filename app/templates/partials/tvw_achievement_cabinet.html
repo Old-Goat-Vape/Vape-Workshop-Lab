@@ -3,7 +3,10 @@
     <svg width="56" height="56" viewBox="0 0 80 80" aria-hidden="true">
       <path d="M40 3 52 10 66 12 70 25 77 40 70 55 66 68 52 70 40 77 28 70 14 68 10 55 3 40 10 25 14 12 28 10Z" fill="#232529" stroke="currentColor" stroke-width="2"/>
       <circle cx="40" cy="40" r="27" stroke="currentColor" fill="none" opacity=".5"/>
-      {% if a.artwork=='book' %}<path d="M20 26Q30 23 40 29Q50 23 60 26V53Q50 50 40 57Q30 50 20 53Z M40 29V57" fill="none" stroke="currentColor" stroke-width="3"/>
+      {% if a.key=='fuck-all-goat' %}
+        <path d="M20 57H60V38Q60 33 55 33H25Q20 33 20 38Z M26 33V25Q26 20 31 20H49Q54 20 54 25V33 M17 58H63 M25 58V64 M55 58V64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+        <path d="M34 24H43L34 31H43 M49 14H57L49 20H57" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      {% elif a.artwork=='book' %}<path d="M20 26Q30 23 40 29Q50 23 60 26V53Q50 50 40 57Q30 50 20 53Z M40 29V57" fill="none" stroke="currentColor" stroke-width="3"/>
       {% elif a.artwork=='gem' %}<path d="M22 29 40 20 58 29 60 40 40 60 20 40Z M20 40H60 M40 20V60" stroke="currentColor" fill="none" stroke-width="2.5"/>
       {% elif a.artwork=='flag' %}<path d="M27 60V21H55L49 33 55 44H27" stroke="currentColor" fill="none" stroke-width="3"/>
       {% elif a.artwork=='skull' %}<path d="M23 37A17 17 0 0 1 57 37Q57 48 49 51V59H31V51Q23 48 23 37Z" fill="currentColor"/><circle cx="32" cy="37" r="4" fill="#232529"/><circle cx="48" cy="37" r="4" fill="#232529"/>

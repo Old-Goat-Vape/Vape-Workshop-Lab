@@ -1,7 +1,7 @@
 name: Member management regression
 on:
   push:
-    branches: [feature/herd-member-management]
+    branches: [feature/herd-member-management, feature/fuck-all-goat]
   pull_request:
     paths:
       - 'app/routes/tvw_community.py'
@@ -11,6 +11,7 @@ on:
       - 'app/services/mixer_rank_service.py'
       - 'app/templates/**'
       - 'app/tests/test_herd_member_management.py'
+      - 'app/tests/test_inactivity_achievement.py'
       - '.github/workflows/member-management.yml'
   workflow_dispatch:
 permissions:
@@ -41,4 +42,4 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Member management and recognition
         working-directory: app
-        run: python -m unittest -v tests.test_herd_member_management tests.test_achievement_cabinet tests.test_mixer_rank_foundation tests.test_mixer_stats
+        run: python -m unittest -v tests.test_inactivity_achievement tests.test_herd_member_management tests.test_achievement_cabinet tests.test_mixer_rank_foundation tests.test_mixer_stats

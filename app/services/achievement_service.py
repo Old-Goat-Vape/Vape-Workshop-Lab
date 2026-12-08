@@ -13,6 +13,7 @@ METRICS = {
     "catalogue": "Independently approved catalogue contributions",
     "vocabulary": "Independently approved vocabulary contributions",
     "manual": "Founder appointment",
+    "inactivity": "Built-in inactivity rule",
 }
 # Only trusted server-side, fixed SQL; no executable admin-supplied conditions.
 QUERIES = {
@@ -64,7 +65,8 @@ VALUES
 ('catalogue-helper','Catalogue Keeper','Contribute an independently approved catalogue addition.','Someone had to put the library in order.','uncommon','book','catalogue',1,0),
 ('wordsmith','The Wordsmith','Contribute an independently approved sensory descriptor.','There is finally a word for that.','uncommon','book','vocabulary',1,0),
 ('human-search-engine','The Human Search Engine','Contribute five independently approved sensory descriptors.','Apparently the dictionary needed an upgrade.','rare','gem','vocabulary',5,1),
-('founding-herd','The Founding Herd','Recognised by the founder for early beta participation. Permanently limited to 100 registered members.','You were here before the paint dried.','legacy','flag','manual',1,0);
+('founding-herd','The Founding Herd','Recognised by the founder for early beta participation. Permanently limited to 100 registered members.','You were here before the paint dried.','legacy','flag','manual',1,0),
+('fuck-all-goat','The Fuck-All Goat','Congratulations. You''ve successfully occupied a small corner of the database without contributing a damn thing.','You came. You registered. You did fuck all.','uncommon','shield','manual',1,1);
 UPDATE achievement_definitions
 SET description='Recognised by the founder for early beta participation. Permanently limited to 100 registered members.'
 WHERE key='founding-herd' AND description NOT LIKE '%100 registered members%';
@@ -87,6 +89,33 @@ END;
 
 FOUNDING_HERD = "founding-herd"
 FOUNDING_HERD_LIMIT = 100
+# This fixed rule uses the legacy manual storage value so existing SQLite CHECK
+# constraints and foreign keys need no table rebuild. Its effective metric is
+# inactivity; neither manual grant nor custom definition creation is allowed.
+INACTIVITY_BADGE = "fuck-all-goat"
+INACTIVITY_DAYS = 30
+
+# Any surviving evidence of real use disqualifies the member, including attempts
+# and private work. The database is not an immutable historical activity ledger.
+INACTIVITY_ACTIVITY = (
+    ("recipes", "created_by"),
+    ("mix_sessions", "user_id"),
+    ("mix_history", "user_id"),
+    ("recipe_feedback", "author_user_id"),
+    ("flavour_notes", "author_user_id"),
+    ("flavour_reviews", "author_user_id"),
+    ("flavour_requests", "requester_id"),
+    ("sensory_descriptor_suggestions", "requester_id"),
+    ("recipe_likes", "user_id"),
+    ("recipe_favorites", "user_id"),
+    ("recipe_ratings", "user_id"),
+    ("user_stash_items", "user_id"),
+    ("flavour_tasting_tests", "user_id"),
+    ("flavour_private_notebooks", "user_id"),
+    ("recipe_private_notebooks", "user_id"),
+    ("tvw_content_reports", "reporter_user_id"),
+    ("mixer_xp_events", "user_id"),
+)
 # Guests have no user row. These names and roles are service, bot, or development
 # identities, not registered members. There is no separate account-kind column.
 SERVICE_USERNAMES = frozenset({"tvw_admin", "system", "guest", "bot"})
@@ -102,7 +131,12 @@ def _founder(actor):
 
 def definitions(actor):
     _founder(actor)
-    return get_db().execute("SELECT * FROM achievement_definitions ORDER BY retired,name").fetchall()
+    rows = [dict(row) for row in get_db().execute(
+        "SELECT * FROM achievement_definitions ORDER BY retired,name")]
+    for row in rows:
+        if row["key"] == INACTIVITY_BADGE:
+            row["metric"] = "inactivity"
+    return rows
 
 def create(actor, values):
     _founder(actor)
@@ -117,7 +151,8 @@ def create(actor, values):
         raise ValueError("Invalid threshold.") from None
     if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",key)
         or not 1<=len(name)<=80 or not 1<=len(description)<=500 or len(message)>300
-        or rarity not in RARITIES or art not in ART or metric not in METRICS
+        or key == INACTIVITY_BADGE or rarity not in RARITIES or art not in ART
+        or metric not in (*QUERIES, "manual")
         or not 1<=threshold<=10000 or (metric in ("manual","safety") and threshold!=1)):
         raise ValueError("Check the identifier, text and supported unlock condition.")
     db=get_db()
@@ -289,6 +324,8 @@ def preserve_existing_founding_awards(db=None):
 
 def grant(actor,user_id,key):
     _founder(actor)
+    if key == INACTIVITY_BADGE:
+        return False
     if key == FOUNDING_HERD:
         return _grant_founding_herd(get_db(), actor, user_id)
     db=get_db()
@@ -300,21 +337,69 @@ def grant(actor,user_id,key):
             db.execute("INSERT INTO achievement_audit(actor_id,achievement_key,action,target_user_id) VALUES(?,?,'grant',?)",(actor,key,user_id))
         return bool(changed)
 
+def _inactivity_predicate(db, user_id):
+    # Missing/unknown timestamps or legacy partial schemas fail closed.
+    columns = _user_columns(db)
+    if not {"created_at", "is_banned", "is_suspended"} <= columns:
+        return None
+    member = _load_member(db, user_id)
+    if not is_genuine_member(member) or str(member["username"]).strip().lower() == "santa's little helper":
+        return None
+    roles = sorted(HUMAN_ROLES)
+    excluded = sorted(SERVICE_USERNAMES | {"santa's little helper"})
+    role_marks = ",".join("?" for _ in roles)
+    excluded_marks = ",".join("?" for _ in excluded)
+    # The recorded created_at of legacy accounts is only a conservative lower
+    # bound on age; never manufacture an older signup date.
+    condition = f"""EXISTS (
+        SELECT 1 FROM users u WHERE u.id=?
+        AND JULIANDAY('now') - JULIANDAY(u.created_at) >= ?
+        AND TRIM(u.role) IN ({role_marks})
+        AND LOWER(TRIM(u.username)) NOT IN ({excluded_marks})
+        AND TRIM(u.username)<>''
+        AND TRIM(COALESCE(u.status,'Active'))='Active'
+        AND COALESCE(u.is_banned,0)=0 AND COALESCE(u.is_suspended,0)=0
+        )"""
+    params = [user_id, INACTIVITY_DAYS, *roles, *excluded]
+    for table, column in INACTIVITY_ACTIVITY:
+        # These identifiers are static and never derived from requests.
+        condition += f" AND NOT EXISTS (SELECT 1 FROM {table} WHERE {column}=?)"
+        params.append(user_id)
+    return condition, params
+
+
 def refresh(user_id):
     """Evaluate missing, active automatic achievements; only write if something qualifies."""
     db=get_db()
     candidates=db.execute("""SELECT d.key,d.metric,d.threshold FROM achievement_definitions d
-        WHERE d.retired=0 AND d.metric<>'manual' AND NOT EXISTS
-        (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)""",(user_id,)).fetchall()
+        WHERE d.retired=0 AND (d.metric<>'manual' OR d.key=?) AND NOT EXISTS
+        (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)""",(INACTIVITY_BADGE,user_id)).fetchall()
     if not candidates:
         return []
-    counts={metric:db.execute(QUERIES[metric],(user_id,)).fetchone()[0] for metric in {d["metric"] for d in candidates}}
-    eligible=[d["key"] for d in candidates if counts[d["metric"]] >= d["threshold"]]
+    automatic = [d for d in candidates if d["key"] != INACTIVITY_BADGE]
+    counts={metric:db.execute(QUERIES[metric],(user_id,)).fetchone()[0] for metric in {d["metric"] for d in automatic}}
+    eligible=[d["key"] for d in automatic if counts[d["metric"]] >= d["threshold"]]
+    predicate = None
+    if any(d["key"] == INACTIVITY_BADGE for d in candidates):
+        predicate = _inactivity_predicate(db, user_id)
+        if predicate:
+            condition, params = predicate
+            if db.execute(f"SELECT {condition}", params).fetchone()[0]:
+                eligible.append(INACTIVITY_BADGE)
     if not eligible:
         return []
     unlocked=[]
     with db:
         for key in eligible:
+            if key == INACTIVITY_BADGE:
+                # Re-evaluate in the write statement, so a concurrent real
+                # contribution cannot slip between the check and the award.
+                condition, params = predicate
+                if db.execute(f"""INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key)
+                    SELECT ?,key FROM achievement_definitions WHERE key=? AND retired=0
+                    AND {condition}""", (user_id,key,*params)).rowcount:
+                    unlocked.append(key)
+                continue
             if db.execute("""INSERT OR IGNORE INTO achievement_unlocks(user_id,achievement_key)
                 SELECT ?,key FROM achievement_definitions WHERE key=? AND retired=0""",(user_id,key)).rowcount:
                 unlocked.append(key)
