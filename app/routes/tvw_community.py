@@ -5,6 +5,7 @@ import secrets
 from flask import abort, request, Blueprint, current_app, flash, jsonify, redirect, render_template, session, url_for
 
 from services import community_discovery_service, guided_mix_session_service, member_notification_service, recognition_service, mixer_rank_service, achievement_service
+from services import member_directory_service
 from db import get_db, sqlite_retry
 from models import recipes_repo
 from utils.auth import (
@@ -105,6 +106,18 @@ def mixer_stats():
     return redirect(url_for(".profile", username=session["username"]))
 
 
+@tvw_community_bp.route("/herd")
+@login_required
+def herd():
+    search = (request.args.get("search") or "").strip()[:100]
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    if page > 100000:
+        abort(404)
+    members, has_next = member_directory_service.directory(search, page)
+    return render_template("tvw_herd.html", members=members, search=search,
+                           page=page, has_next=has_next), 200, {"Cache-Control": "private, no-store"}
+
+
 @tvw_community_bp.route("/profile/<username>", methods=["GET", "POST"])
 @login_required
 def profile(username: str):
@@ -130,6 +143,20 @@ def profile(username: str):
                 mixer_rank_service.change_honor(viewer,uid,action,request.form.get("reason","").strip())
             except ValueError as exc:
                 flash(str(exc),"warning")
+        elif action == "grant-achievement":
+            if not founder:
+                abort(403)
+            key = request.form.get("achievement_key", "")
+            if key == achievement_service.FOUNDING_HERD and request.form.get("confirm_herd") != "1":
+                flash("Confirm the permanent Founding Herd appointment.", "warning")
+            else:
+                try:
+                    if not sqlite_retry(lambda: achievement_service.grant(viewer, uid, key)):
+                        raise ValueError("Already awarded, retired, or not a founder-appointed badge.")
+                except ValueError as exc:
+                    flash(str(exc), "warning")
+                else:
+                    flash("Achievement granted.", "success")
         elif action == "save":
             if not own:
                 abort(403)
@@ -177,6 +204,7 @@ def profile(username: str):
                            preference=mixer_rank_service.preference(uid) if own else None,
                            safety_done=safety_done,profile_token=session["profile_token"],
                            cabinet=cabinet,newly_unlocked=newly_unlocked,
+                           founder_awards=member_directory_service.founder_controls(viewer, uid) if founder else None,
                            xp_history=achievement_service.xp_history(uid) if own else [],
                            total=total,page=page,has_next=page*20<total), 200, {"Cache-Control":"private, no-store"}
 

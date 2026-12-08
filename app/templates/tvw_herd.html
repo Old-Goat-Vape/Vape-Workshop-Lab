@@ -1,0 +1,24 @@
+{% extends "base_public.html" %}
+{% block title %}The Herd | The Vape Workshop{% endblock %}
+{% block content %}
+<div class="tvw-page">
+  <h1>The Herd</h1><p class="text-secondary">Meet the Workshop members. Explore their public profiles, ranks, achievements and recipes.</p>
+  <form method="get" class="card card-body mb-3" role="search">
+    <label for="herdSearch" class="form-label">Find a member</label>
+    <div class="d-flex flex-wrap gap-2"><input id="herdSearch" class="form-control flex-grow-1" style="width:auto;min-width:0" type="search" name="search" value="{{ search }}" maxlength="100" placeholder="Username or display name"><button class="btn btn-warning">Search</button>{% if search %}<a class="btn btn-outline-light" href="{{ url_for('tvw_community.herd') }}">Clear</a>{% endif %}</div>
+  </form>
+  <div class="row g-3">
+    {% for m in members %}
+    <div class="col-12 col-md-6 col-xl-4"><article class="card card-body h-100">
+      <div class="d-flex align-items-center gap-3">
+        <img src="{{ url_for('static', filename='img/ranks/rank-' ~ m.rank.level ~ '.svg') }}" width="56" height="56" alt="">
+        <div style="min-width:0;overflow-wrap:anywhere"><h2 class="h5 mb-1">{{ m.display_name or m.username }}</h2><p class="text-secondary mb-1">@{{ m.username }}</p><strong class="tvw-mixer-badge">{{ m.rank.name }}</strong> · {{ m.rank.xp }} XP</div>
+      </div>
+      <p class="mt-3 mb-2">{{ m.achievement_count }} achievement{{ '' if m.achievement_count==1 else 's' }} earned{% if m.herd_serial %}<br><span class="text-warning">Founding Herd · No. {{ '%03d'|format(m.herd_serial) }}</span>{% endif %}</p>
+      <a class="btn btn-outline-light mt-auto" href="{{ url_for('tvw_community.profile', username=m.username) }}">View profile</a>
+    </article></div>
+    {% else %}<p>No members found.</p>{% endfor %}
+  </div>
+  <nav class="d-flex gap-2 mt-3" aria-label="Herd pagination">{% if page>1 %}<a class="btn btn-outline-light" href="{{ url_for('tvw_community.herd', search=search, page=page-1) }}">Previous</a>{% endif %}{% if has_next %}<a class="btn btn-outline-light" href="{{ url_for('tvw_community.herd', search=search, page=page+1) }}">Next</a>{% endif %}</nav>
+</div>
+{% endblock %}

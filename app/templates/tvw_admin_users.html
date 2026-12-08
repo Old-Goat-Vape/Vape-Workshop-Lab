@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='tvw.css') }}">
 <div class="tvw-page">
   <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-    <h1 class="h4 mb-0">User moderation</h1>
+    <h1 class="h4 mb-0">Member management</h1>
     <div class="d-flex gap-2 flex-wrap">
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.dashboard') }}">Dashboard</a>
       <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.community_moderation') }}">Community UGC</a>
@@ -63,7 +63,9 @@
         <tr>
           <th>ID</th>
           <th>Username</th>
-          <th>Role</th>
+          <th>Account role</th>
+          <th>Mixer rank / XP</th>
+          <th>Achievements</th>
           <th>Mod status</th>
           <th>Sus</th>
           <th>Ban</th>
@@ -76,19 +78,22 @@
         {% for row in rows %}
           <tr>
             <td>{{ row.id }}</td>
-            <td>{{ row.username }}</td>
+            <td><a href="{{ url_for('tvw_community.profile', username=row.username) }}">{{ row.username }}</a></td>
             <td>{{ row.role }}</td>
+            <td><img src="{{ url_for('static', filename='img/ranks/rank-' ~ row.rank.level ~ '.svg') }}" width="30" height="30" alt=""> {{ row.rank.name }}<small class="d-block text-secondary">{{ row.rank.xp }} XP</small></td>
+            <td>{{ row.achievement_count }} earned{% if row.herd_serial %}<small class="d-block text-warning">Founding Herd · No. {{ '%03d'|format(row.herd_serial) }}</small>{% endif %}</td>
             <td><span class="badge text-bg-secondary">{{ row.moderation_status }}</span></td>
             <td>{% if row.is_suspended %}<span class="text-warning">Y</span>{% else %}—{% endif %}</td>
             <td>{% if row.is_banned %}<span class="text-danger">Y</span>{% else %}—{% endif %}</td>
             <td>{% if row.is_muted %}<span class="text-info">Y</span>{% else %}—{% endif %}</td>
             <td class="small text-secondary">{{ row.created_at or "—" }}</td>
             <td>
-              <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.user_moderation_detail', user_id=row.id) }}">Open</a>
+              <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_admin.user_moderation_detail', user_id=row.id) }}">Manage</a>
+              <a class="btn btn-sm btn-outline-light" href="{{ url_for('tvw_community.profile', username=row.username) }}">View profile</a>
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="9" class="text-secondary">No users for this filter.</td></tr>
+          <tr><td colspan="11" class="text-secondary">No users for this filter.</td></tr>
         {% endfor %}
       </tbody>
     </table>

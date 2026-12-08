@@ -8,7 +8,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, s
 
 from db import SQLITE_BUSY_USER_MESSAGE, is_sqlite_busy_error, sqlite_retry
 from models import tvw_admin_repo, tvw_reports_repo
-from services import flavour_request_service
+from services import flavour_request_service, member_directory_service, mixer_rank_service, achievement_service
 from utils.auth import (
     can_access_tvw_admin,
     can_perform_destructive_tvw_admin_actions,
@@ -593,6 +593,7 @@ def user_moderation():
     )
     total_pages = (total + 34) // 35 if total else 1
     role_options = tvw_admin_repo.list_distinct_user_roles()
+    member_directory_service.annotate(rows)
     return render_template(
         "tvw_admin_users.html",
         rows=rows,
@@ -617,12 +618,20 @@ def user_moderation_detail(user_id: int):
     if not bundle:
         abort(404)
     assignable_roles = tvw_admin_repo.list_assignable_roles_for_actor(role)
+    actor = int(session["user_id"])
+    founder = mixer_rank_service.is_founder(actor)
+    if founder and "profile_token" not in session:
+        session["profile_token"] = secrets.token_urlsafe(32)
     return render_template(
         "tvw_admin_user_detail.html",
         u=bundle,
         assignable_roles=assignable_roles,
         actor_role=role,
-    )
+        mixer_rank=mixer_rank_service.progress(user_id),
+        earned_badges=achievement_service.cabinet(user_id)["earned"],
+        founder_awards=member_directory_service.founder_controls(actor, user_id) if founder else None,
+        profile_token=session.get("profile_token"),
+    ), 200, {"Cache-Control": "private, no-store"}
 
 
 @tvw_admin_bp.route("/users/<int:user_id>/role", methods=["POST"])
