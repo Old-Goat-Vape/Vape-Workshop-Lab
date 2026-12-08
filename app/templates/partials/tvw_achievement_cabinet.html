@@ -14,6 +14,7 @@
       {% else %}<path d="M40 20 59 28 56 48 40 62 24 48 21 28Z M30 39 37 46 50 33" stroke="currentColor" fill="none" stroke-width="3"/>{% endif %}
     </svg>
     <strong>{{ a.name }}</strong><small>{{ a.rarity|capitalize }}{% if a.serial %} · No. {{ '%03d'|format(a.serial) }}{% endif %}{% if locked %} · Locked{% elif a.retired %} · Retired{% endif %}</small>
+    {% if a.key == 'forgetful-bastard' %}<em>We trusted you with one fucking password.</em>{% endif %}
     <span>{{ a.description }}</span>
     {% if not locked %}<span class="fst-italic">{{ a.message }}</span>{% endif %}
   </article>

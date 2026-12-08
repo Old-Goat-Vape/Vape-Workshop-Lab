@@ -68,7 +68,8 @@ VALUES
 ('wordsmith','The Wordsmith','Contribute an independently approved sensory descriptor.','There is finally a word for that.','uncommon','book','vocabulary',1,0),
 ('human-search-engine','The Human Search Engine','Contribute five independently approved sensory descriptors.','Apparently the dictionary needed an upgrade.','rare','gem','vocabulary',5,1),
 ('founding-herd','The Founding Herd','Recognised by the founder for early beta participation. Permanently limited to 100 registered members.','You were here before the paint dried.','legacy','flag','manual',1,0),
-('fuck-all-goat','The Fuck-All Goat','Congratulations. You''ve successfully occupied a small corner of the database without contributing a damn thing.','You came. You registered. You did fuck all.','uncommon','shield','manual',1,1);
+('fuck-all-goat','The Fuck-All Goat','Congratulations. You''ve successfully occupied a small corner of the database without contributing a damn thing.','You came. You registered. You did fuck all.','uncommon','shield','manual',1,1),
+('forgetful-bastard','The Forgetful Bastard','Demonstrated the remarkable ability to forget the very thing required to enter the Workshop.','Welcome back, you forgetful bastard. Try writing it down somewhere secure this time.','common','skull','manual',1,1);
 UPDATE achievement_definitions
 SET description='Recognised by the founder for early beta participation. Permanently limited to 100 registered members.'
 WHERE key='founding-herd' AND description NOT LIKE '%100 registered members%';
@@ -96,6 +97,7 @@ FOUNDING_HERD_LIMIT = 100
 # inactivity; neither manual grant nor custom definition creation is allowed.
 INACTIVITY_BADGE = "fuck-all-goat"
 INACTIVITY_DAYS = 30
+PRIVATE_BADGES = (INACTIVITY_BADGE, "forgetful-bastard")
 
 STARTER_BADGES = (
     ("first-mix", "First Mix", "Record your first completed Quick Mix or Guided Mix.",
@@ -497,7 +499,7 @@ def refresh(user_id):
     return unlocked
 
 def cabinet(user_id, *, own=False):
-    """Show the owner's private award only in their own cabinet."""
+    """Show private awards only in the member's own cabinet."""
     db=get_db()
     earned=[dict(row) for row in db.execute("""SELECT d.key,d.name,d.description,d.message,d.rarity,d.artwork,
         d.retired,a.unlocked_at,p.position,
@@ -505,15 +507,15 @@ def cabinet(user_id, *, own=False):
             WHERE s.user_id=a.user_id AND a.achievement_key='founding-herd') AS serial
         FROM achievement_unlocks a JOIN achievement_definitions d ON d.key=a.achievement_key
         LEFT JOIN achievement_pins p ON p.user_id=a.user_id AND p.achievement_key=a.achievement_key
-        WHERE a.user_id=? AND (? OR d.key<>?)
-        ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,own,INACTIVITY_BADGE))]
+        WHERE a.user_id=? AND (? OR d.key NOT IN (?,?))
+        ORDER BY p.position IS NULL,p.position,a.unlocked_at DESC,d.name""",(user_id,own,*PRIVATE_BADGES))]
     visible=[]
     if own:
         visible=[dict(row) for row in db.execute("""SELECT key,name,description,rarity,artwork
             FROM achievement_definitions d WHERE d.secret=0 AND d.retired=0 AND NOT EXISTS
             (SELECT 1 FROM achievement_unlocks a WHERE a.user_id=? AND a.achievement_key=d.key)
             ORDER BY name""",(user_id,))]
-    pinnable = [a for a in earned if a["key"] != INACTIVITY_BADGE]
+    pinnable = [a for a in earned if a["key"] not in PRIVATE_BADGES]
     return {"earned":earned,"locked":visible,"pinnable":pinnable,
             "pinned":[a for a in pinnable if a["position"] is not None]}
 
@@ -524,7 +526,7 @@ def save_pins(user_id, keys):
     db=get_db()
     with db:
         for key in keys:
-            if key == INACTIVITY_BADGE:
+            if key in PRIVATE_BADGES:
                 raise ValueError("Private badges cannot be featured.")
             if not db.execute("SELECT 1 FROM achievement_unlocks WHERE user_id=? AND achievement_key=?",(user_id,key)).fetchone():
                 raise ValueError("Only earned badges may be pinned.")

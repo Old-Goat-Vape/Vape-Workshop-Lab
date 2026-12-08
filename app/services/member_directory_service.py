@@ -13,8 +13,8 @@ def annotate(rows):
     progress = ranks.ranks_for_users(ids)
     counts = dict(db.execute(
         f"""SELECT user_id, COUNT(*) FROM achievement_unlocks
-            WHERE user_id IN ({marks}) AND achievement_key<>? GROUP BY user_id""",
-        (*ids, achievements.INACTIVITY_BADGE),
+            WHERE user_id IN ({marks}) AND achievement_key NOT IN (?,?) GROUP BY user_id""",
+        (*ids, *achievements.PRIVATE_BADGES),
     ))
     serials = dict(db.execute(
         f"SELECT user_id, serial FROM founding_herd_serials WHERE user_id IN ({marks})", ids
@@ -54,7 +54,11 @@ def founder_controls(actor, target):
     if not ranks.is_founder(actor):
         raise PermissionError("Founder access required.")
     db = get_db()
-    earned = {a["key"]: a for a in achievements.cabinet(target)["earned"]}
+    earned_keys = {row[0] for row in db.execute(
+        "SELECT achievement_key FROM achievement_unlocks WHERE user_id=?", (target,)
+    )}
+    herd_award = next((a for a in achievements.cabinet(target)["earned"]
+                       if a["key"]==achievements.FOUNDING_HERD), None)
     definitions = achievements.definitions(actor)
     herd = next((d for d in definitions if d["key"]==achievements.FOUNDING_HERD), None)
     places = achievements.founding_places()
@@ -62,10 +66,10 @@ def founder_controls(actor, target):
         COALESCE(is_suspended,0) AS is_suspended FROM users WHERE id=?""", (target,)).fetchone()
     return {
         "manual": [d for d in definitions if d["metric"]=="manual" and not d["retired"]
-                   and d["key"] not in earned and d["key"]!=achievements.FOUNDING_HERD],
-        "herd_earned": earned.get(achievements.FOUNDING_HERD),
+                   and d["key"] not in earned_keys and d["key"]!=achievements.FOUNDING_HERD],
+        "herd_earned": herd_award,
         "herd_places": places,
         "herd_available": bool(herd and not herd["retired"] and
-            achievements.FOUNDING_HERD not in earned and
+            achievements.FOUNDING_HERD not in earned_keys and
             places["allocated"]<places["limit"] and achievements.is_genuine_member(member)),
     }
