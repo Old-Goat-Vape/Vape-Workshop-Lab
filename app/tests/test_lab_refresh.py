@@ -86,7 +86,13 @@ class LabRefreshTests(unittest.TestCase):
             session.update(user_id=1,role='member',username='member1')
             context=community_discovery_service.build_community_discovery_context(viewer_user_id=1,viewer_is_old_goat=False)
             for active in (None,dict(id=99,total_steps=10,open_steps=5,recipe_name='Test',target_ml=30,target_pgvg='30/70',version_number='1')):
-                page=BeautifulSoup(render_template('tvw_community_home.html',active_guided_mix=active,viewer_is_old_goat=False,**context),'html.parser')
+                page=BeautifulSoup(render_template(
+                    'tvw_community_home.html',
+                    active_guided_mix=active,
+                    viewer_is_old_goat=False,
+                    viewer_rank={"name": "Kid", "xp": 0},
+                    **context,
+                ),'html.parser')
                 photo=page.select_one('.tvw-dashboard-photo')
                 self.assertTrue(photo['src'].endswith('mixing-bench.webp'))
                 self.assertEqual(photo['width'],'1536')
