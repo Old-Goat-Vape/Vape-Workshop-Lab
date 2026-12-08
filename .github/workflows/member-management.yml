@@ -1,5 +1,7 @@
 name: Member management regression
 on:
+  push:
+    branches: [feature/herd-member-management]
   pull_request:
     paths:
       - 'app/routes/tvw_community.py'
@@ -18,8 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      DATABASE_PATH: ${{ runner.temp }}/tvw-ci.db
-      TVW_LOCAL_DATA_DIR: ${{ runner.temp }}/tvw-data
       TVW_ENABLE_LAB_MODULES: 'false'
       VC_IMPORT_WORKER_ENABLED: 'false'
       RUN_STARTUP_BLCK_SYNC: 'false'
@@ -34,6 +34,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Isolate test data
+        run: |
+          echo "DATABASE_PATH=$RUNNER_TEMP/tvw-ci.db" >> "$GITHUB_ENV"
+          echo "TVW_LOCAL_DATA_DIR=$RUNNER_TEMP/tvw-data" >> "$GITHUB_ENV"
       - run: pip install -r requirements.txt
       - name: Member management and recognition
         working-directory: app
