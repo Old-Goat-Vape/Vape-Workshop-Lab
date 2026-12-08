@@ -42,6 +42,27 @@ class AchievementCabinetTests(unittest.TestCase):
         self.assertEqual(svc.cabinet(1)["earned"][0]["retired"],1)
         self.db.executescript(svc.SCHEMA)
         self.assertEqual(svc.cabinet(1)["earned"][0]["retired"],1)
+
+    def test_badge_collector_unlocks_at_fifty_one_other_badges(self):
+        key = svc.BADGE_COLLECTOR
+        self.assertNotIn(key, {badge["key"] for badge in svc.cabinet(1, own=True)["locked"]})
+        self.assertFalse(svc.grant(2, 1, key))
+        self.db.executemany("""INSERT INTO achievement_definitions
+            (key,name,description,message,rarity,artwork,metric,threshold,secret,retired)
+            VALUES(?,?,'desc','message','common','star','manual',1,1,1)""",
+            [(f"badge-{i}", f"Badge {i}") for i in range(49)])
+        self.db.executemany("INSERT INTO achievement_unlocks(user_id,achievement_key) VALUES(1,?)",
+                            [(f"badge-{i}",) for i in range(49)] + [("forgetful-bastard",)])
+        self.db.commit()
+        self.assertEqual(svc.refresh(1), [])
+        self.assertEqual(len(svc.cabinet(1, own=True)["earned"]), 50)
+        self.db.execute("INSERT INTO mixer_xp_events VALUES(1,'safety-assessment-v1',25,'2026-12-08')")
+        self.db.commit()
+        self.assertEqual(svc.refresh(1), ["safety-first", key])
+        self.assertEqual(svc.refresh(1), [])
+        self.assertEqual(len(svc.cabinet(1, own=True)["earned"]), 52)
+        self.assertEqual(self.db.execute("SELECT SUM(xp) FROM mixer_xp_events WHERE user_id=1").fetchone()[0], 25)
+
     def test_pins_and_ownership(self):
         svc.grant(2,1,"founding-herd")
         svc.save_pins(1,["founding-herd"])
