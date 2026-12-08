@@ -27,14 +27,15 @@ def run_startup_migrations() -> dict:
     This keeps schema evolution out of request handlers.
     """
     db = get_db()
+    from services.help_feedback_service import SCHEMA as helpful_feedback_schema
     from services.recognition_service import SCHEMA as recipe_awards_schema
     db.executescript(recipe_awards_schema)
     from services.achievement_service import (
-        SCHEMA as achievement_schema, preserve_existing_founding_awards, seed_starter_badges,
+        SCHEMA as achievement_schema, preserve_existing_founding_awards, seed_workshop_badges,
     )
     db.executescript(achievement_schema)
     preserve_existing_founding_awards(db)
-    seed_starter_badges(db)
+    seed_workshop_badges(db)
     from services.recipe_story_service import SCHEMA as recipe_story_schema
     db.executescript(recipe_story_schema)
     from services.flavour_browse_service import SCHEMA as flavour_notebook_schema
@@ -697,6 +698,7 @@ def run_startup_migrations() -> dict:
         ("recipes", "created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
         ("recipes", "updated_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
         ("recipe_feedback", "recipe_version_id", "INTEGER"),
+        ("recipe_feedback", "on_help_request", "INTEGER CHECK(on_help_request IN (0,1))"),
         ("recipe_feedback", "is_hidden", "INTEGER DEFAULT 0"),
         ("recipe_feedback", "moderation_status", "TEXT DEFAULT 'active'"),
         ("recipe_feedback", "moderation_reason", "TEXT"),
@@ -866,6 +868,7 @@ def run_startup_migrations() -> dict:
             CREATE INDEX IF NOT EXISTS idx_recipe_feedback_recipe ON recipe_feedback(recipe_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_recipe_feedback_moderation ON recipe_feedback(moderation_status, is_hidden);
             CREATE INDEX IF NOT EXISTS idx_flavour_reviews_flavour ON flavour_reviews(flavour_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_flavour_reviews_author ON flavour_reviews(author_user_id, flavour_id);
             CREATE INDEX IF NOT EXISTS idx_flavour_reviews_moderation ON flavour_reviews(moderation_status, is_hidden);
             CREATE INDEX IF NOT EXISTS idx_flavour_notes_moderation ON flavour_notes(moderation_status, is_hidden);
             CREATE INDEX IF NOT EXISTS idx_recipe_items_ingredient_version ON recipe_items(ingredient_id, version_id);
@@ -1300,6 +1303,7 @@ def run_startup_migrations() -> dict:
         except Exception:
             pass
 
+    db.executescript(helpful_feedback_schema)
     db.commit()
     # One-time owner-requested profile pass, after all schema changes. It fills only
     # empty metadata, audits every assignment, and never repeats after an undo.
