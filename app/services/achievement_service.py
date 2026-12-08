@@ -4,7 +4,11 @@ from __future__ import annotations
 import re
 import sqlite3
 from db import get_db
-from models import recipes_repo
+from services import workshop_milestones
+from services.workshop_milestones import (
+    BATCHES as _BATCHES, OWN_RECIPES as _OWN_RECIPES, PERSONAL_MIX as _PERSONAL_MIX,
+    PUBLIC as _PUBLIC, RECORDED_MIX as _RECORDED,
+)
 from services.mixer_rank_service import is_founder
 
 RARITIES = ("common", "uncommon", "rare", "epic", "legendary", "legacy")
@@ -120,19 +124,8 @@ STARTER_BADGES = (
      "Someone thought your recipe was worth a bottle.", "uncommon", "skull"),
 )
 
-_STARTER_KEYS = frozenset(badge[0] for badge in STARTER_BADGES)
-_RECORDED = recipes_repo.RECORDED_PERSONAL_MIX_SQL
-_BATCHES = "FROM mix_sessions ms LEFT JOIN batch_steeping bs ON bs.session_id=ms.id"
-_PERSONAL_MIX = f"ms.user_id=:user_id AND {_RECORDED}"
-_OWN_RECIPES = f"""
-    r.created_by=:user_id AND COALESCE(r.created_as_guest,0)=0
-    AND LOWER(COALESCE(r.library_type,'personal'))='personal'
-    AND {recipes_repo.tvw_recipe_analytics_predicate_sql()}
-    AND NOT EXISTS (SELECT 1 FROM recipe_references ref WHERE ref.recipe_id=r.id)
-    AND EXISTS (SELECT 1 FROM recipe_versions saved WHERE saved.recipe_id=r.id)
-"""
-_PUBLIC = "LOWER(COALESCE(r.visibility,'private'))='public'"
-_STARTER_RULES = {
+_WORKSHOP_RULES = {
+    **workshop_milestones.RULES,
     "first-mix": f"SELECT 1 {_BATCHES} WHERE {_PERSONAL_MIX}",
     "first-recipe": f"SELECT 1 FROM recipes r WHERE {_OWN_RECIPES}",
     "stocking-the-shelf": "SELECT 1 FROM user_stash_items WHERE user_id=:user_id",
@@ -171,12 +164,13 @@ _STARTER_RULES = {
 }
 
 
-def seed_starter_badges(db):
+def seed_workshop_badges(db):
     # Like inactivity, built-in rules use the legacy storage discriminator.
     # Fixed automatic keys are never exposed as founder appointments.
     db.executemany("""INSERT OR IGNORE INTO achievement_definitions
         (key,name,description,message,rarity,artwork,metric,threshold,secret)
-        VALUES(?,?,?,?,?,?,'manual',1,0)""", STARTER_BADGES)
+        VALUES(?,?,?,?,?,?,'manual',1,?)""",
+        [(*badge, 0) for badge in STARTER_BADGES] + list(workshop_milestones.BADGES))
 
 # Any surviving evidence of real use disqualifies the member, including attempts
 # and private work. The database is not an immutable historical activity ledger.
@@ -219,7 +213,7 @@ def definitions(actor):
     for row in rows:
         if row["key"] == INACTIVITY_BADGE:
             row["metric"] = "inactivity"
-        elif row["key"] in _STARTER_KEYS:
+        elif row["key"] in _WORKSHOP_RULES:
             row["metric"] = "starter"
     return rows
 
@@ -236,7 +230,7 @@ def create(actor, values):
         raise ValueError("Invalid threshold.") from None
     if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",key)
         or not 1<=len(name)<=80 or not 1<=len(description)<=500 or len(message)>300
-        or key == INACTIVITY_BADGE or key in _STARTER_KEYS or rarity not in RARITIES or art not in ART
+        or key == INACTIVITY_BADGE or key in _WORKSHOP_RULES or rarity not in RARITIES or art not in ART
         or metric not in (*QUERIES, "manual")
         or not 1<=threshold<=10000 or (metric in ("manual","safety") and threshold!=1)):
         raise ValueError("Check the identifier, text and supported unlock condition.")
@@ -409,7 +403,7 @@ def preserve_existing_founding_awards(db=None):
 
 def grant(actor,user_id,key):
     _founder(actor)
-    if key == INACTIVITY_BADGE or key in _STARTER_KEYS:
+    if key == INACTIVITY_BADGE or key in _WORKSHOP_RULES:
         return False
     if key == FOUNDING_HERD:
         return _grant_founding_herd(get_db(), actor, user_id)
@@ -456,7 +450,7 @@ def _inactivity_predicate(db, user_id):
 def refresh(user_id):
     """Evaluate missing, active automatic achievements; only write if something qualifies."""
     db=get_db()
-    built_in_keys = (INACTIVITY_BADGE, *sorted(_STARTER_KEYS))
+    built_in_keys = (INACTIVITY_BADGE, *sorted(_WORKSHOP_RULES))
     placeholders = ",".join("?" for _ in built_in_keys)
     candidates=db.execute(f"""SELECT d.key,d.metric,d.threshold FROM achievement_definitions d
         WHERE d.retired=0 AND (d.metric<>'manual' OR d.key IN ({placeholders})) AND NOT EXISTS
@@ -467,10 +461,10 @@ def refresh(user_id):
     automatic = [d for d in candidates if d["metric"] in QUERIES]
     counts={metric:db.execute(QUERIES[metric],(user_id,)).fetchone()[0] for metric in {d["metric"] for d in automatic}}
     eligible=[d["key"] for d in automatic if counts[d["metric"]] >= d["threshold"]]
-    starter_keys = [d["key"] for d in candidates if d["key"] in _STARTER_KEYS]
-    if starter_keys and is_genuine_member(_load_member(db, user_id)):
-        eligible.extend(key for key in starter_keys if db.execute(
-            f"SELECT EXISTS ({_STARTER_RULES[key]})", {"user_id": user_id},
+    workshop_keys = [d["key"] for d in candidates if d["key"] in _WORKSHOP_RULES]
+    if workshop_keys and is_genuine_member(_load_member(db, user_id)):
+        eligible.extend(key for key in workshop_keys if db.execute(
+            f"SELECT EXISTS ({_WORKSHOP_RULES[key]})", {"user_id": user_id},
         ).fetchone()[0])
     predicate = None
     if any(d["key"] == INACTIVITY_BADGE for d in candidates):

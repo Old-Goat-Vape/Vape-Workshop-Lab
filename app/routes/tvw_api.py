@@ -13,6 +13,7 @@ from core.calculator import tvw_mix_policy
 from db import get_db, is_sqlite_busy_error, SQLITE_BUSY_BENCH_MESSAGE, SQLITE_BUSY_USER_MESSAGE
 from models import recipes_repo, tvw_reports_repo, users_repo
 from services import guided_mix_session_service
+from services import help_feedback_service
 from services import holdings_bridge_service
 from services import recognition_service
 from services import stash_service
@@ -288,8 +289,12 @@ def add_recipe_feedback(recipe_id: int):
         return jsonify({"status": "error", "message": "Score must be between 0 and 10."}), 400
     cur = db.execute(
         """
-        INSERT INTO recipe_feedback (recipe_id, recipe_version_id, author_user_id, feedback_type, body, score_overall, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO recipe_feedback (recipe_id, recipe_version_id, author_user_id, feedback_type,
+                                     body, score_overall, created_at, on_help_request)
+        VALUES (?, ?, ?, ?, ?, ?, ?, (
+            SELECT UPPER(TRIM(COALESCE(status,'')))='HELP' AND LOWER(visibility)='public'
+            FROM recipes WHERE id=?
+        ))
         """,
         (
             recipe_id,
@@ -299,6 +304,7 @@ def add_recipe_feedback(recipe_id: int):
             body_out,
             score,
             _now_utc_iso(),
+            recipe_id,
         ),
     )
     feedback_id = int(cur.lastrowid)
@@ -358,13 +364,20 @@ def list_recipe_feedback(recipe_id: int):
             COALESCE(rf.moderation_status, 'active') AS moderation_status,
             COALESCE(rf.moderation_reason, '') AS moderation_reason,
             rf.created_at,
-            COALESCE(u.username, 'unknown') AS author_username
+            COALESCE(u.username, 'unknown') AS author_username,
+            CASE WHEN r.created_by=? AND {help_feedback_service.QUALIFYING_REPLY_SQL}
+                 THEN 1 ELSE 0 END AS can_mark_helpful,
+            CASE WHEN r.created_by=? AND {help_feedback_service.QUALIFYING_REPLY_SQL}
+                 THEN EXISTS (SELECT 1 FROM recipe_helpful_feedback h
+                              WHERE h.feedback_id=rf.id AND h.marked_by=r.created_by)
+                 ELSE 0 END AS marked_helpful
         FROM recipe_feedback rf
+        JOIN recipes r ON r.id=rf.recipe_id
         LEFT JOIN users u ON u.id = rf.author_user_id
         WHERE {wsql}
         ORDER BY rf.id DESC
         """,
-        tuple(params),
+        (uid, uid, *params),
     ).fetchall()
     row_dicts = [dict(r) for r in rows]
     fids = [int(r["id"]) for r in row_dicts]
@@ -399,6 +412,23 @@ def list_recipe_feedback(recipe_id: int):
         )
         items.append(payload)
     return jsonify({"status": "success", "items": items}), 200
+
+
+@tvw_api_bp.route("/recipes/<int:recipe_id>/feedback/<int:feedback_id>/helpful", methods=["POST"])
+@login_required
+def mark_recipe_feedback_helpful(recipe_id: int, feedback_id: int):
+    denied = _muted_ugc_block() or _gate_recipe_response(recipe_id)
+    if denied:
+        return denied
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get("helpful")) is not bool:
+        return jsonify(status="error", message="Choose whether this reply helped."), 400
+    uid = _current_user_id()
+    if not help_feedback_service.set_helpful(
+        recipe_id=recipe_id, feedback_id=feedback_id, owner_id=uid, helpful=data["helpful"],
+    ):
+        return jsonify(status="error", message="Only the recipe author can mark eligible replies as helpful."), 403
+    return jsonify(status="success", helpful=data["helpful"]), 200
 
 
 @tvw_api_bp.route("/recipes/<int:recipe_id>/engagement", methods=["GET"])

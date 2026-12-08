@@ -957,6 +957,33 @@ I’d appreciate feedback on version {{ active_version.version_number }} of this
       txt.appendChild(line2);
       row.appendChild(txt);
       {% if not guest_mode %}
+      if (item.can_mark_helpful) {
+        const helpful = document.createElement("button");
+        helpful.type = "button";
+        helpful.className = "btn btn-sm btn-outline-success align-self-start";
+        helpful.textContent = "This helped";
+        helpful.setAttribute("aria-pressed", String(Boolean(item.marked_helpful)));
+        helpful.classList.toggle("active", Boolean(item.marked_helpful));
+        helpful.addEventListener("click", async () => {
+          helpful.disabled = true;
+          const pressed = helpful.getAttribute("aria-pressed") === "true";
+          try {
+            const result = await apiJson(`/api/recipes/${recipeId}/feedback/${item.id}/helpful`, {
+              method: "POST",
+              body: JSON.stringify({ helpful: !pressed }),
+            });
+            helpful.setAttribute("aria-pressed", String(result.helpful));
+            helpful.classList.toggle("active", result.helpful);
+            document.getElementById("feedbackPostStatus").textContent =
+              result.helpful ? "Marked as helpful." : "Helpful mark removed.";
+          } catch (err) {
+            document.getElementById("feedbackPostStatus").textContent = err.message;
+          } finally {
+            helpful.disabled = false;
+          }
+        });
+        row.appendChild(helpful);
+      }
       const sel = addReasonSelect();
       const btn = document.createElement("button");
       btn.type = "button";
