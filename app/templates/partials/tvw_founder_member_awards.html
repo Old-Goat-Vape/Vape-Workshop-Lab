@@ -1,0 +1,28 @@
+<section class="card card-body mb-4" aria-label="Founder achievement controls">
+  <h2 class="h4">Founder achievement controls</h2>
+  <p class="small text-secondary">Awards apply to @{{ award_username }}. Account permissions are unchanged.</p>
+  <h3 class="h6">The Founding Herd</h3>
+  <p>{{ founder_awards.herd_places.allocated }} / {{ founder_awards.herd_places.limit }} permanent places allocated.</p>
+  {% if founder_awards.herd_earned %}
+    <p class="text-warning">Already awarded{% if founder_awards.herd_earned.serial %} · No. {{ '%03d'|format(founder_awards.herd_earned.serial) }}{% endif %}</p>
+  {% elif founder_awards.herd_available %}
+    <form method="post" action="{{ url_for('tvw_community.profile', username=award_username) }}" class="mb-3">
+      <input type="hidden" name="profile_token" value="{{ profile_token }}">
+      <input type="hidden" name="action" value="grant-achievement">
+      <input type="hidden" name="achievement_key" value="founding-herd">
+      <label class="d-block mb-2"><input type="checkbox" name="confirm_herd" value="1" required> Confirm this permanent numbered appointment to @{{ award_username }}.</label>
+      <button class="btn btn-outline-warning">Appoint to Founding Herd</button>
+    </form>
+  {% else %}<p class="text-secondary">Not available for this account, or the badge is retired or full.</p>{% endif %}
+  {% if founder_awards.manual %}
+    <form method="post" action="{{ url_for('tvw_community.profile', username=award_username) }}">
+      <input type="hidden" name="profile_token" value="{{ profile_token }}">
+      <input type="hidden" name="action" value="grant-achievement">
+      <label class="form-label" for="manualAchievement">Grant another achievement</label>
+      <select class="form-select mb-2" name="achievement_key" id="manualAchievement" required>
+        <option value="">Choose a badge</option>
+        {% for badge in founder_awards.manual %}<option value="{{ badge.key }}">{{ badge.name }}</option>{% endfor %}
+      </select><button class="btn btn-outline-warning">Grant achievement</button>
+    </form>
+  {% endif %}
+</section>

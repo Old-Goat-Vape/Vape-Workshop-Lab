@@ -60,6 +60,7 @@
                 <a class="tvw-nav-link{% if nav_home_active %} is-active{% endif %}"
                    href="{{ url_for('tvw_community.community_feed') }}"
                    {% if nav_home_active %}aria-current="page"{% endif %}>Home</a>
+                <a class="tvw-nav-link{% if ep == 'tvw_community.herd' or ep == 'tvw_community.profile' %} is-active{% endif %}" href="{{ url_for('tvw_community.herd') }}"{% if ep == 'tvw_community.herd' %} aria-current="page"{% endif %}>Herd</a>
                 <a class="tvw-nav-link{% if nav_recipes_active %} is-active{% endif %}"
                    href="{{ url_for('tvw_recipes.tvw_recipe_library') }}"
                    {% if nav_recipes_active %}aria-current="page"{% endif %}>Recipes</a>
