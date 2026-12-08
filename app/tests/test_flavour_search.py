@@ -49,6 +49,9 @@ class FlavourSearchTests(unittest.TestCase):
             sess["role"] = "member"
 
     def tearDown(self):
+        with flask_app.app_context():
+            from db import close_db
+            close_db()
         self.temp_dir.cleanup()
 
     def _names(self, query: str) -> list[str]:

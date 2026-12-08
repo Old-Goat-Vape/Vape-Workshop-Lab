@@ -73,7 +73,8 @@ def update_user_account():
 
     # --- SAFETY CHECKS (Brief Item 2) ---
     
-    if target_name == 'old goat':
+    from services.mixer_rank_service import is_founder
+    if target_name == 'old goat' or is_founder(user_id):
         return jsonify({"status": "error", "message": "The Old Goat is immutable."}), 403
 
     if int(user_id) == session.get('user_id'):

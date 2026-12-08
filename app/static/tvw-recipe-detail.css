@@ -141,20 +141,16 @@
   justify-content: flex-end;
 }
 
-.tvw-rd-btn-quick {
+.tvw-rd-btn-quick,
+.tvw-rd-btn-guided {
   min-height: 48px;
   padding: 0.65rem 1.25rem;
   font-size: 1.0625rem;
-  font-weight: 700;
-  border-radius: var(--tvw-radius-control, 10px);
-}
-
-.tvw-rd-btn-guided {
-  min-height: 44px;
-  padding: 0.55rem 1.1rem;
-  font-size: 1rem;
   font-weight: 600;
   border-radius: var(--tvw-radius-control, 10px);
+}
+.tvw-rd-hero-primary .btn-warning {
+  font-weight: 700;
 }
 
 .tvw-rd-btn-icon {

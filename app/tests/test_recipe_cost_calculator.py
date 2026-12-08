@@ -80,18 +80,18 @@ class RecipeCostCalculatorIntegrationTests(unittest.TestCase):
         from routes.library_main import library_bp
         from routes.mix import mix_bp
 
-        if "recipes" not in flask_app.blueprints:
-            flask_app.register_blueprint(recipes_bp)
-        if "library" not in flask_app.blueprints:
-            flask_app.register_blueprint(library_bp)
-        if "mix" not in flask_app.blueprints:
-            flask_app.register_blueprint(mix_bp)
+        from tests.late_blueprint import register_test_blueprint
+        from routes.production_jobs import production_jobs_bp
+        register_test_blueprint(flask_app, recipes_bp)
+        register_test_blueprint(flask_app, library_bp)
+        register_test_blueprint(flask_app, mix_bp)
+        register_test_blueprint(flask_app, production_jobs_bp)
         try:
             from routes.master_admin_console import master_admin_bp
         except Exception:
             master_admin_bp = None
-        if master_admin_bp is not None and "master_admin" not in flask_app.blueprints:
-            flask_app.register_blueprint(master_admin_bp)
+        if master_admin_bp is not None:
+            register_test_blueprint(flask_app, master_admin_bp)
 
         with flask_app.app_context():
             db = get_db()

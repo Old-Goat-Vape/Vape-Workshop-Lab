@@ -683,6 +683,9 @@ def reset_user_password(user_id: int):
 
     role = _require_tvw_admin()
     actor_id = int(session.get("user_id") or 0)
+    from services.mixer_rank_service import is_founder
+    if is_founder(user_id) and user_id != actor_id:
+        abort(403)
     if int(user_id) == actor_id:
         flash("Use Change password for your own account.", "warning")
         return redirect(url_for("tvw_admin.user_moderation_detail", user_id=user_id))

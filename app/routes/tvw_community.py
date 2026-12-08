@@ -4,7 +4,7 @@ import secrets
 
 from flask import abort, request, Blueprint, current_app, flash, jsonify, redirect, render_template, session, url_for
 
-from services import community_discovery_service, guided_mix_session_service, member_notification_service, recognition_service
+from services import community_discovery_service, guided_mix_session_service, member_notification_service, recognition_service, mixer_rank_service
 from db import get_db, sqlite_retry
 from models import recipes_repo
 from utils.auth import (
@@ -51,6 +51,7 @@ def community_feed():
     return render_template(
         "tvw_community_home.html",
         active_guided_mix=active_guided_mix,
+        viewer_rank=mixer_rank_service.progress(viewer),
         viewer_is_old_goat=viewer_is_old_goat,
         **discovery,
     )
@@ -101,34 +102,69 @@ def notifications():
 @tvw_community_bp.route("/my-mixer-stats")
 @login_required
 def mixer_stats():
-    activity = recipes_repo.fetch_mixer_activity_counts(int(session["user_id"]))
-    completed_mixes = activity["quick_mixes"] + activity["guided_mixes"]
-    earned_badges, next_milestone = recognition_service.mixer_progress(activity)
-    return render_template(
-        "tvw_mixer_stats.html",
-        activity=activity,
-        completed_mixes=completed_mixes,
-        earned_badges=earned_badges,
-        next_milestone=next_milestone,
-    ), 200, {"Cache-Control": "private, no-store"}
+    return redirect(url_for(".profile", username=session["username"]))
 
 
-@tvw_community_bp.route("/profile/<username>")
+@tvw_community_bp.route("/profile/<username>", methods=["GET", "POST"])
 @login_required
 def profile(username: str):
-    user = get_db().execute("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone()
+    db = get_db()
+    user = db.execute("""SELECT u.id,u.username,p.display_name,p.bio
+        FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+        WHERE u.username=? COLLATE NOCASE""", (username,)).fetchone()
     if not user:
         abort(404)
-    page = request.args.get("page", 1, type=int) or 1
-    page = max(1, page)
-    recipes, total = recipes_repo.fetch_tvw_library(
-        owner_user_id=int(user["id"]), viewer_user_id=int(session["user_id"]),
-        page=page, page_size=20,
-    )
-    recognition_service.annotate_recipes(recipes, include_mixers=False)
-    return render_template("tvw_profile.html", profile_user=dict(user), recipes=recipes,
-                           profile_badge=recognition_service.mixer_badge(int(user["id"])),
-                           total=total, page=page, has_next=page * 20 < total)
+    uid, viewer = int(user["id"]), int(session["user_id"])
+    own = uid == viewer
+    founder = mixer_rank_service.is_founder(viewer)
+    if "profile_token" not in session:
+        session["profile_token"] = secrets.token_urlsafe(32)
+    if request.method == "POST":
+        if not secrets.compare_digest(request.form.get("profile_token","").encode(), session["profile_token"].encode()):
+            abort(403)
+        action = request.form.get("action")
+        if action in ("award","revoke"):
+            if not founder:
+                abort(403)
+            try:
+                mixer_rank_service.change_honor(viewer,uid,action,request.form.get("reason","").strip())
+            except ValueError as exc:
+                flash(str(exc),"warning")
+        elif action == "save":
+            if not own:
+                abort(403)
+            name = request.form.get("display_name","").strip()
+            bio = request.form.get("bio","").strip()
+            pref = request.form.get("mix_preference","auto")
+            if len(name)>60 or len(bio)>1000 or pref not in ("auto","guided","quick"):
+                abort(400)
+            with db:
+                db.execute("""INSERT INTO user_profiles(user_id,display_name,bio) VALUES(?,?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name,bio=excluded.bio""",
+                    (uid,name,bio))
+                db.execute("""INSERT INTO mixer_preferences(user_id,mix_preference) VALUES(?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET mix_preference=excluded.mix_preference""",(uid,pref))
+            flash("Profile updated.","success")
+        elif action == "safety":
+            if not own:
+                abort(403)
+            correct = mixer_rank_service.award_safety_assessment(uid,[request.form.get(k) for k in ("q1","q2","q3")])
+            flash("Safety assessment completed." if correct else "Review the safety guidance and try again.",
+                  "success" if correct else "warning")
+        else:
+            abort(400)
+        return redirect(url_for(".profile",username=user["username"]),code=303)
+    page = max(1,request.args.get("page",1,type=int) or 1)
+    recipes, total = recipes_repo.fetch_tvw_library(owner_user_id=uid,viewer_user_id=viewer,page=page,page_size=20)
+    recognition_service.annotate_recipes(recipes,include_mixers=False)
+    rank = mixer_rank_service.progress(uid)
+    safety_done = own and db.execute("SELECT 1 FROM mixer_xp_events WHERE user_id=? AND event_key='safety-assessment-v1'",(uid,)).fetchone() is not None
+    return render_template("tvw_profile.html",profile_user=dict(user),recipes=recipes,
+                           profile_badge=rank["name"],rank=rank,own=own,founder=founder,
+                           activity=recipes_repo.fetch_mixer_activity_counts(uid) if own else None,
+                           preference=mixer_rank_service.preference(uid) if own else None,
+                           safety_done=safety_done,profile_token=session["profile_token"],
+                           total=total,page=page,has_next=page*20<total), 200, {"Cache-Control":"private, no-store"}
 
 
 @tvw_community_bp.route("/bridge/lab")

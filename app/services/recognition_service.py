@@ -6,6 +6,7 @@ import re
 
 from db import get_db
 from models import recipes_repo
+from services import mixer_rank_service
 
 
 SCHEMA = """
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS recipe_awards (
     PRIMARY KEY (kind, period)
 );
 CREATE INDEX IF NOT EXISTS idx_recipe_awards_recipe_id ON recipe_awards(recipe_id);
-"""
+""" + mixer_rank_service.SCHEMA
 
 _MIXER_MILESTONES = (
     ("Apprentice", 3, 1),
@@ -40,8 +41,7 @@ def mixer_badge(user_id):
 
 
 def mixer_badges(user_ids):
-    activity_by_user = recipes_repo.fetch_mixer_activity_counts_for_users(user_ids)
-    return {user_id: mixer_progress(activity)[0][-1] for user_id, activity in activity_by_user.items()}
+    return {user_id: rank["name"] for user_id, rank in mixer_rank_service.ranks_for_users(user_ids).items()}
 
 
 def _award_eligibility_sql():

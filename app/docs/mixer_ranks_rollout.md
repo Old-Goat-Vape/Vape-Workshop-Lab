@@ -1,0 +1,8 @@
+# Mixer rank foundation
+
+Ranks 1–9 use XP thresholds; level 10 is a separate honorary award. Set TVW_FOUNDER_USER_ID in the server process environment to the verified immutable founder user ID before granting awards. Never set this to a role or username. The award control fails closed when absent. Existing permission roles are untouched. Existing activity counts remain statistics, not XP. Initial sources: one-time safety assessment and approved new vocabulary contributions (no self-review). More education and verified contribution sources need implementation before the whole XP ladder is practical. Guests can preview Quick Mix; Guided Mix still requires login. Automatic preference changes at earned level 6; honorary status alone does not imply experience. Manual preference overrides order only. Existing user_profiles fields reused; avatar editing deferred. Test migration, legacy badge assumptions, profile privacy, CSRF, award access, both recipe action rows, guest access, and mobile layout before deploying.
+Set a strong unique production SECRET_KEY before enabling founder assignment. The existing admin-assisted password reset cannot reset the configured founder account. The legacy personnel update route protects it as well. Keep the draft unmerged until integration and browser tests pass.
+
+## QA commands (from app/)
+`python -m unittest tests.test_mixer_rank_foundation tests.test_mixer_stats tests.test_recipe_community_activity tests.test_recipe_builder_create tests.test_first_mix`
+Run the remainder of the existing regression suite and browser layout checks at mobile and desktop widths before deployment. Seven isolated checks passed using a copied rank service and in-memory SQLite with a stub database accessor; this is not a full Flask test run.

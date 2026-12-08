@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
@@ -47,26 +48,24 @@ class MixerStatsTests(unittest.TestCase):
                 {"quick_mixes": 1, "guided_mixes": 2, "recipes_created": 1},
             )
 
-        response = self.client.get("/my-mixer-stats?user_id=2")
+        response = self.client.get("/my-mixer-stats?user_id=2", follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         self.assertIn("no-store", response.headers["Cache-Control"])
         page = BeautifulSoup(response.data, "html.parser")
-        badges = page.select('#mixerBadges .badge')
-        self.assertEqual([badge.get_text(strip=True) for badge in badges], ["Kid", "Apprentice"])
-        self.assertEqual(badges[-1]["aria-current"], "true")
-        self.assertIn("Next badge · Bench Regular", page.get_text(" ", strip=True))
-        self.assertEqual(page.select_one("#mixerMixProgress")["value"], "3")
-        self.assertEqual(page.select_one("#mixerMixProgress")["max"], "10")
+        self.assertIn("Level 1 · Kid", page.get_text(" ", strip=True))
+        self.assertIn("50 XP to Apprentice", page.get_text(" ", strip=True))
+        self.assertEqual(page.select_one("#rankProgress")["value"], "0")
+        self.assertIn("Completed mixes 3", page.get_text(" ", strip=True))
+        self.assertIn("@member1", page.get_text(" ", strip=True))
         with base.flask_app.app_context():
             self.assertEqual(users_repo.fetch_user_role(1), "member")
 
     def test_new_mixer_gets_kid_badge_and_signed_out_requests_redirect(self):
-        response = self.client.get("/my-mixer-stats")
+        response = self.client.get("/my-mixer-stats", follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
         page = BeautifulSoup(response.data, "html.parser")
-        badges = page.select('#mixerBadges .badge')
-        self.assertEqual([badge.get_text(strip=True) for badge in badges], ["Kid"])
-        self.assertIn("Next badge · Apprentice", page.get_text(" ", strip=True))
-        self.assertEqual(page.select_one("#mixerMixProgress")["value"], "0")
+        self.assertIn("50 XP to Apprentice", page.get_text(" ", strip=True))
+        self.assertEqual(page.select_one("#rankProgress")["value"], "0")
         with self.client.session_transaction() as session:
             session.clear()
         response = self.client.get("/my-mixer-stats")
@@ -77,6 +76,7 @@ class MixerStatsTests(unittest.TestCase):
         with base.flask_app.app_context():
             db = get_db()
             db.execute("UPDATE recipes SET current_version_id = 1 WHERE id = 1")
+            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',50)")
             db.executemany(
                 "INSERT INTO mix_sessions (user_id, recipe_version_id, mode, completed_at) VALUES (1, 1, 'guided', ?)",
                 [("2026-11-24",)] * 3,
@@ -95,12 +95,97 @@ class MixerStatsTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, path)
             page = BeautifulSoup(response.data, "html.parser")
             self.assertIn("Apprentice", [badge.get_text(strip=True) for badge in page.select(".tvw-mixer-badge")], path)
-            self.assertIsNone(page.select_one("#mixerMixProgress"), path)
+            self.assertIsNone(page.select_one('[aria-label="Private activity"]'), path)
 
         feedback = self.client.get("/api/recipes/1/feedback").get_json()["items"][0]
         self.assertEqual(feedback["mixer_badge"], "Apprentice")
         self.assertNotIn("quick_mixes", feedback)
         self.assertNotIn("recipes_created", feedback)
+
+    def test_profile_preferences_and_rank_order(self):
+        def actions():
+            response = self.client.get("/recipes/1")
+            self.assertEqual(response.status_code, 200)
+            page = BeautifulSoup(response.data, "html.parser")
+            return [page.select(selector) for selector in (
+                ".tvw-rd-hero-primary > .btn", ".tvw-rd-mix-actions > .btn")]
+        def check(quick):
+            for buttons in actions():
+                self.assertEqual(len(buttons),2)
+                self.assertEqual("Quick Mix" in buttons[0].get_text(strip=True), quick)
+                self.assertIn("btn-warning", buttons[0]["class"])
+        check(False)
+        with base.flask_app.app_context():
+            db=get_db()
+            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',1000)")
+            db.commit()
+        check(True)
+        page=BeautifulSoup(self.client.get("/profile/member1").data,"html.parser")
+        token=page.select_one("input[name=profile_token]")["value"]
+        form=dict(action="save",profile_token=token,display_name="Mixer display",bio="My public bio",mix_preference="guided")
+        self.assertEqual(self.client.post("/profile/member1",data=form).status_code,303)
+        check(False)
+        self.assertEqual(self.client.post("/profile/member1",data=dict(form,profile_token="bad")).status_code,403)
+        self.assertEqual(self.client.post("/profile/Old%20Goat",data=form).status_code,403)
+
+    def test_guest_sees_guidance_and_quick_preview(self):
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["guest_token"]="test-guest"
+        response=self.client.get("/recipes/1")
+        self.assertEqual(response.status_code,200)
+        page=BeautifulSoup(response.data,"html.parser")
+        for selector in (".tvw-rd-hero-primary > .btn",".tvw-rd-mix-actions > .btn"):
+            buttons=page.select(selector)
+            self.assertEqual(len(buttons),2)
+            self.assertIn("Guided Mix",buttons[0].get_text(strip=True))
+            self.assertIn("sign in",buttons[0].get_text(strip=True))
+            self.assertEqual(buttons[0]["href"],"/login")
+            self.assertIn("Quick Mix",buttons[1].get_text(strip=True))
+        self.assertIsNone(page.select_one("#btnGuidedMix"))
+
+    def test_other_member_profile_hides_private_activity_and_edit_form(self):
+        with base.flask_app.app_context():
+            db=get_db()
+            db.execute("UPDATE recipes SET current_version_id=1,visibility='private' WHERE id=1")
+            db.commit()
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess.update(user_id=2,username="Old Goat",role="Old Goat")
+        response=self.client.get("/profile/member1")
+        self.assertEqual(response.status_code,200)
+        page=BeautifulSoup(response.data,"html.parser")
+        self.assertIsNone(page.select_one('[aria-label="Private activity"]'))
+        self.assertIsNone(page.select_one('#displayName'))
+        self.assertNotIn("Recipe1",page.get_text(" ",strip=True))
+        self.assertIn("no-store",response.headers["Cache-Control"])
+
+    def test_founder_award_separate_from_role_and_password_reset_protection(self):
+        with patch.dict("os.environ", {"TVW_FOUNDER_USER_ID":"2"}):
+            with base.flask_app.app_context():
+                db=get_db()
+                db.execute("UPDATE users SET role='admin' WHERE id=1")
+                db.commit()
+                before=users_repo.fetch_user_by_id(2)["password_hash"]
+            self.client.get("/profile/member1")
+            with self.client.session_transaction() as sess:
+                token=sess["profile_token"]
+            data=dict(action="award",profile_token=token,reason="Contribution")
+            self.assertEqual(self.client.post("/profile/member1",data=data).status_code,403)
+            self.assertEqual(self.client.post("/admin/users/2/reset-password",data={"new_password":"temporary123","confirm_password":"temporary123"}).status_code,403)
+            with base.flask_app.app_context():
+                self.assertEqual(users_repo.fetch_user_by_id(2)["password_hash"],before)
+            with self.client.session_transaction() as sess:
+                sess.clear()
+                sess.update(user_id=2,username="Old Goat",role="Old Goat")
+            page=BeautifulSoup(self.client.get("/profile/member1").data,"html.parser")
+            data["profile_token"]=page.select_one("input[name=profile_token]")["value"]
+            self.assertEqual(self.client.post("/profile/member1",data=data).status_code,303)
+            self.assertIn(b"Level 10",self.client.get("/profile/member1").data)
+            with base.flask_app.app_context():
+                self.assertEqual(users_repo.fetch_user_role(1),"admin")
+            self.assertEqual(self.client.post("/profile/member1",data=dict(data,action="revoke")).status_code,303)
+            self.assertIn(b"Level 1",self.client.get("/profile/member1").data)
 
     def test_recipe_awards_are_admin_recorded_and_publicly_displayed(self):
         with base.flask_app.app_context():

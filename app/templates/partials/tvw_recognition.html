@@ -1,5 +1,6 @@
 {% macro mixer_badge(label) -%}
-  {% if label %}<span class="badge rounded-pill text-bg-warning tvw-mixer-badge" title="Mixer badge">{{ label }}</span>{% endif %}
+  {% set ranks = ["Kid","Apprentice","Mixing Rookie","Mixer","Craftsman","Experienced Mixer","Artisan","Alchemist","Master Mixer","Old Goat"] %}
+  {% if label in ranks %}<span class="tvw-mixer-badge d-inline-flex align-items-center gap-1 text-nowrap" title="Mixer rank"><img src="{{ url_for('static', filename='img/ranks/rank-' ~ (ranks.index(label)+1) ~ '.svg') }}" width="26" height="26" alt="">{{ label }}</span>{% elif label %}<span class="badge text-bg-secondary">{{ label }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro recipe_awards(labels) -%}
