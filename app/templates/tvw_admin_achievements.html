@@ -9,7 +9,7 @@
 {% endfor %}
 <label class="form-label mt-2" for="a-rarity">Rarity</label><select class="form-select" id="a-rarity" name="rarity">{% for r in rarities %}<option>{{ r }}</option>{% endfor %}</select>
 <label class="form-label mt-2" for="a-art">Artwork</label><select class="form-select" id="a-art" name="artwork">{% for a in artworks %}<option>{{ a }}</option>{% endfor %}</select>
-<label class="form-label mt-2" for="a-metric">Unlock condition</label><select class="form-select" id="a-metric" name="metric">{% for key,label in metrics.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+<label class="form-label mt-2" for="a-metric">Unlock condition</label><select class="form-select" id="a-metric" name="metric">{% for key,label in metrics.items() if key != "inactivity" %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
 <label class="form-label mt-2" for="a-threshold">Threshold (1 for manual or safety)</label><input class="form-control" id="a-threshold" name="threshold" type="number" min="1" max="10000" value="1" required>
 <label class="d-block mt-3"><input type="checkbox" name="secret" value="1"> Secret until earned</label><button class="btn btn-warning mt-3">Create achievement</button></form></section>
 <h2 class="h4">Catalogue</h2>
