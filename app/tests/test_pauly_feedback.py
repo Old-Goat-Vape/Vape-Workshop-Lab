@@ -34,7 +34,14 @@ class PaulyFeedbackTests(unittest.TestCase):
             for script in soup.find_all('script'):
                 if script.get('src') or script.get('type') == 'application/json':
                     continue
-                subprocess.run(['node', '--check'], input=script.get_text(), text=True, capture_output=True, check=True)
+                subprocess.run(
+                    ['node', '--check'],
+                    input=script.get_text(),
+                    text=True,
+                    encoding='utf-8',
+                    capture_output=True,
+                    check=True,
+                )
         builder = BeautifulSoup(self.client.get('/recipes/new').data, 'html.parser')
         self.assertEqual(builder.select_one('#recipeStatus').name, 'select')
         self.assertEqual(len(builder.select('#helpVisibilityNote')), 1)
@@ -72,7 +79,7 @@ class PaulyFeedbackTests(unittest.TestCase):
 
 class CompletionDisplayTests(unittest.TestCase):
     def test_completed_bench_hides_grid_and_focuses_report_once(self):
-        source = (Path(__file__).parents[1] / 'templates/tvw_guided_mix_session.html').read_text()
+        source = (Path(__file__).parents[1] / 'templates/tvw_guided_mix_session.html').read_text(encoding='utf-8')
         function = source[source.index('  const applySession = (sess) => {'):source.index('  const escHtml = (s) =>')]
         script = r'''
 const assert = require('assert');
@@ -89,10 +96,10 @@ assert(!completionSummary.classes.has('d-none'));assert.equal(completionSummary.
 applySession({progress:{all_done:true}});assert.equal(completionSummary.focuses,1);
 applySession({progress:{all_done:false}});assert(!mixingPanels.classes.has('d-none'));
 '''
-        subprocess.run(['node','-e',script],check=True,capture_output=True,text=True)
+        subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, encoding='utf-8')
 
     def test_report_keeps_measured_volume_and_names_target_batch(self):
-        source = (Path(__file__).parents[1] / 'templates/tvw_guided_mix_session.html').read_text()
+        source = (Path(__file__).parents[1] / 'templates/tvw_guided_mix_session.html').read_text(encoding='utf-8')
         function = source[source.index('  const renderMixSummary = (sess) => {'):source.index('  const syncMixerNotesUi = (sess) => {')]
         script = r'''const assert = require('assert');
 const el={innerHTML:'',classList:{remove(){},add(){}}};
@@ -103,4 +110,4 @@ renderMixSummary({mix_summary:summary});
 assert(el.innerHTML.includes('10 ml batch complete'));assert(el.innerHTML.includes('9.99 ml'));
 assert.equal(summary.estimated_final_volume_ml,9.99);
 '''
-        subprocess.run(['node','-e',script],check=True,capture_output=True,text=True)
+        subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, encoding='utf-8')

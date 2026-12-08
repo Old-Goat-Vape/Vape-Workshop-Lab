@@ -49,7 +49,21 @@ Blck Flavour
 
 
 class SupplierPriceTests(unittest.TestCase):
-    setUp = fixtures.TVWApiTests.setUp
+    def setUp(self):
+        from tests.late_blueprint import register_lab_blueprints_for_tests
+
+        fixtures.flask_app.config["TVW_ENABLE_LAB_MODULES"] = True
+        register_lab_blueprints_for_tests(
+            fixtures.flask_app,
+            library=True,
+            recipes=True,
+            mix=True,
+            production_jobs=True,
+            supplier_prices=True,
+            master_admin=True,
+        )
+        fixtures.TVWApiTests.setUp(self)
+
     tearDown = fixtures.TVWApiTests.tearDown
 
     def _review(self, doc, fields):

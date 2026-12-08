@@ -13,8 +13,22 @@ from scrapers import vc_recipes_dtl_scraper as vc
 
 
 class LabRefreshTests(unittest.TestCase):
-    setUp=fixtures.TVWApiTests.setUp
-    tearDown=fixtures.TVWApiTests.tearDown
+    def setUp(self):
+        from tests.late_blueprint import register_lab_blueprints_for_tests
+
+        fixtures.flask_app.config["TVW_ENABLE_LAB_MODULES"] = True
+        register_lab_blueprints_for_tests(
+            fixtures.flask_app,
+            library=True,
+            recipes=True,
+            mix=True,
+            production_jobs=True,
+            supplier_prices=True,
+            master_admin=True,
+        )
+        fixtures.TVWApiTests.setUp(self)
+
+    tearDown = fixtures.TVWApiTests.tearDown
 
     def test_original_cap_custard_is_v1_only(self):
         original=canonical_item('Capella','Vanilla Custard')[2]
@@ -59,7 +73,7 @@ class LabRefreshTests(unittest.TestCase):
             page=BeautifulSoup(render_template('dashboard.html',stats={'total_items':5,'low_stock_count':0,'recent_mixes':30}),'html.parser')
             self.assertEqual(page.select_one('.lab-return-link')['href'],'/community')
             self.assertEqual(page.select_one('.lab-return-link')['aria-label'],'Back to TVW Calculator')
-            self.assertIn('Inventory',page.select_one('#tvwHeaderNav').get_text())
+            self.assertIn('Catalogue', page.select_one('#tvwHeaderNav').get_text())
             self.assertIn('Recipe imports & prices',page.get_text())
         with self.client.session_transaction() as state:state.update(user_id=2,role='Old Goat',username='Old Goat')
         with patch('routes.master_admin_console.svc.get_console_summary',return_value={}),patch('routes.master_admin_console.svc.get_latest_open_stock_take_run',return_value=None),patch('routes.master_admin_console.svc.list_scraper_last_runs',return_value={}),patch('routes.master_admin_console.svc.scraper_health_report',return_value={}),patch('routes.master_admin_console.svc.get_scheduler_status',return_value={}):
@@ -85,14 +99,20 @@ class LabRefreshTests(unittest.TestCase):
         with fixtures.flask_app.test_request_context('/community'):
             session.update(user_id=1,role='member',username='member1')
             context=community_discovery_service.build_community_discovery_context(viewer_user_id=1,viewer_is_old_goat=False)
+            from services import mixer_rank_service
+            rank=mixer_rank_service.progress(1)
             for active in (None,dict(id=99,total_steps=10,open_steps=5,recipe_name='Test',target_ml=30,target_pgvg='30/70',version_number='1')):
                 page=BeautifulSoup(render_template(
                     'tvw_community_home.html',
                     active_guided_mix=active,
                     viewer_is_old_goat=False,
-                    viewer_rank={"name": "Kid", "xp": 0},
+                    viewer_rank=rank,
                     **context,
                 ),'html.parser')
+                lead=page.select_one('.tvw-dashboard-lead')
+                self.assertIn(rank['name'], lead.get_text())
+                self.assertIn(f"{rank['xp']} XP", lead.get_text())
+                self.assertIn('/my-mixer-stats', lead.a['href'])
                 photo=page.select_one('.tvw-dashboard-photo')
                 self.assertTrue(photo['src'].endswith('mixing-bench.webp'))
                 self.assertEqual(photo['width'],'1536')

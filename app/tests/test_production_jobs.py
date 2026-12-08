@@ -31,10 +31,17 @@ class ProductionJobsPhase1Tests(unittest.TestCase):
         flask_app.config["WTF_CSRF_ENABLED"] = False
         flask_app.config["TVW_ENABLE_LAB_MODULES"] = True
 
-        from routes.production_jobs import production_jobs_bp
-        from tests.late_blueprint import register_test_blueprint
+        from tests.late_blueprint import register_lab_blueprints_for_tests
 
-        register_test_blueprint(flask_app, production_jobs_bp)
+        register_lab_blueprints_for_tests(
+            flask_app,
+            library=True,
+            recipes=True,
+            mix=True,
+            production_jobs=True,
+            supplier_prices=True,
+            master_admin=True,
+        )
 
         with flask_app.app_context():
             db = get_db()
