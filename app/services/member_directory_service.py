@@ -12,7 +12,9 @@ def annotate(rows):
     db = get_db()
     progress = ranks.ranks_for_users(ids)
     counts = dict(db.execute(
-        f"SELECT user_id, COUNT(*) FROM achievement_unlocks WHERE user_id IN ({marks}) GROUP BY user_id", ids
+        f"""SELECT user_id, COUNT(*) FROM achievement_unlocks
+            WHERE user_id IN ({marks}) AND achievement_key<>? GROUP BY user_id""",
+        (*ids, achievements.INACTIVITY_BADGE),
     ))
     serials = dict(db.execute(
         f"SELECT user_id, serial FROM founding_herd_serials WHERE user_id IN ({marks})", ids

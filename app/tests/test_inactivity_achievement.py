@@ -26,11 +26,12 @@ class InactivityAchievementTests(unittest.TestCase):
             self.assertIn(svc.INACTIVITY_BADGE, svc.refresh(uid))
             self.assertEqual(ranks.progress(uid)["xp"],0)
             self.assertEqual(svc.refresh(uid),[])
-            self.assertIn(svc.INACTIVITY_BADGE,[a["key"] for a in svc.cabinet(uid)["earned"]])
+            self.assertIn(svc.INACTIVITY_BADGE,[a["key"] for a in svc.cabinet(uid,own=True)["earned"]])
+            self.assertNotIn(svc.INACTIVITY_BADGE,[a["key"] for a in svc.cabinet(uid)["earned"]])
             db.execute("INSERT INTO recipe_likes(recipe_id,user_id) VALUES(1,?)",(uid,))
             db.commit()
             self.assertEqual(svc.refresh(uid),[])
-            self.assertIn(svc.INACTIVITY_BADGE,[a["key"] for a in svc.cabinet(uid)["earned"]])
+            self.assertIn(svc.INACTIVITY_BADGE,[a["key"] for a in svc.cabinet(uid,own=True)["earned"]])
             db.executescript(svc.SCHEMA)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM achievement_unlocks WHERE user_id=? AND achievement_key=?",(uid,svc.INACTIVITY_BADGE)).fetchone()[0],1)
 
@@ -100,7 +101,15 @@ class InactivityAchievementTests(unittest.TestCase):
             self.assertEqual(page.status_code,200)
             self.assertIn(b"The Fuck-All Goat",page.data)
             self.assertIn(b"New achievement unlocked",page.data)
+            self.assertNotIn(b'value="fuck-all-goat"',page.data)
             self.assertNotIn(b"New achievement unlocked",self.client.get("/profile/idle-mixer").data)
+            with self.client.session_transaction() as sess:
+                sess.clear()
+                sess.update(user_id=2,username="Old Goat",role="Old Goat")
+            self.assertNotIn(b"The Fuck-All Goat",self.client.get("/profile/idle-mixer").data)
+            with base.flask_app.app_context():
+                with self.assertRaises(ValueError):
+                    svc.save_pins(uid, [svc.INACTIVITY_BADGE])
 
     def test_retired_badge_not_awarded(self):
         with patch.dict("os.environ",{"TVW_FOUNDER_USER_ID":"2"}):
