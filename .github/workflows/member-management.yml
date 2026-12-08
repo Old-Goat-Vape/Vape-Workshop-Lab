@@ -1,0 +1,40 @@
+name: Member management regression
+on:
+  pull_request:
+    paths:
+      - 'app/routes/tvw_community.py'
+      - 'app/routes/tvw_admin.py'
+      - 'app/services/member_directory_service.py'
+      - 'app/services/achievement_service.py'
+      - 'app/services/mixer_rank_service.py'
+      - 'app/templates/**'
+      - 'app/tests/test_herd_member_management.py'
+      - '.github/workflows/member-management.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DATABASE_PATH: ${{ runner.temp }}/tvw-ci.db
+      TVW_LOCAL_DATA_DIR: ${{ runner.temp }}/tvw-data
+      TVW_ENABLE_LAB_MODULES: 'false'
+      VC_IMPORT_WORKER_ENABLED: 'false'
+      RUN_STARTUP_BLCK_SYNC: 'false'
+      RUN_STARTUP_CLYROLINX_SYNC: 'false'
+      RUN_STARTUP_VC_SYNC: 'false'
+      RUN_STARTUP_IDENTITY_BACKFILL: 'false'
+      RUN_STARTUP_MONTHLY_CATCHUP: 'false'
+      PYTHONUTF8: '1'
+      SECRET_KEY: disposable-ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Member management and recognition
+        working-directory: app
+        run: python -m unittest -v tests.test_herd_member_management tests.test_achievement_cabinet tests.test_mixer_rank_foundation tests.test_mixer_stats
