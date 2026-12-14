@@ -81,6 +81,11 @@ class AchievementCabinetTests(unittest.TestCase):
         self.db.execute("UPDATE flavour_requests SET reviewed_by=2")
         self.db.commit()
         self.assertEqual(set(svc.refresh(1)),{"catalogue-helper","new-helper"})
+        # XP history reads only the ledger. The real approval-to-ledger
+        # path is exercised by WorkshopXPTests.test_approval_history_and_sensory_feedback.
+        self.assertEqual(svc.xp_history(1),[])
+        self.db.execute("INSERT INTO mixer_xp_events VALUES(1,'catalogue:test',25,'2026-12-07')")
+        self.db.commit()
         self.assertEqual(svc.xp_history(1)[0]["xp"],25)
 
     def test_founding_herd_rejects_guests_bots_and_service_accounts(self):
