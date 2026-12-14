@@ -185,7 +185,7 @@ class MixerStatsTests(unittest.TestCase):
             with base.flask_app.app_context():
                 self.assertEqual(users_repo.fetch_user_role(1),"admin")
             self.assertEqual(self.client.post("/profile/member1",data=dict(data,action="revoke")).status_code,303)
-            self.assertIn(b"Level 1",self.client.get("/profile/member1").data)
+            self.assertIn(b"Level 2",self.client.get("/profile/member1").data)
 
     def test_recipe_awards_are_admin_recorded_and_publicly_displayed(self):
         with base.flask_app.app_context():

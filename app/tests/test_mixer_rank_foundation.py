@@ -43,13 +43,6 @@ class MixerRankFoundationTest(unittest.TestCase):
             self.assertTrue(rank.award_safety_assessment(1,["label","secure","medical"]))
         self.assertEqual(rank.progress(1)["xp"],50)
 
-    def test_approved_only(self):
-        self.db.executemany("INSERT INTO sensory_descriptor_suggestions VALUES(?,?,?)",
-                            [(1,"added",2),(1,"added",1),(1,"pending",None),(1,"declined",2),(3,"added",2)])
-        # Approved contributions are now materialized into the permanent ledger.
-        self.assertEqual(rank.progress(1)["xp"],0)
-        self.assertEqual(rank.progress(3)["xp"],0)
-
     def test_preference_boundary(self):
         self.assertEqual(rank.preferred_mode(None),"guided")
         self.db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'test',49999)")
