@@ -551,10 +551,9 @@ def save_pins(user_id, keys):
                        [(user_id,key,i+1) for i,key in enumerate(keys)])
 
 def xp_history(user_id, limit=30):
-    """Private history; existing ledger and independently accepted contributions."""
-    return get_db().execute("""SELECT event_key AS label,xp,created_at AS occurred FROM mixer_xp_events WHERE user_id=?
-        UNION ALL SELECT 'Approved vocabulary contribution',25,COALESCE(reviewed_at,created_at)
-          FROM sensory_descriptor_suggestions WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id
-        UNION ALL SELECT 'Approved catalogue addition',25,MAX(COALESCE(reviewed_at,created_at))
-          FROM flavour_requests WHERE requester_id=? AND status='added' AND reviewed_by<>requester_id GROUP BY identity_key
-        ORDER BY occurred DESC LIMIT ?""",(user_id,user_id,user_id,limit)).fetchall()
+    """Private history from the same permanent ledger used for rank totals."""
+    from services.workshop_xp_service import label
+    rows = get_db().execute("""SELECT event_key AS label,xp,created_at AS occurred
+        FROM mixer_xp_events WHERE user_id=?
+        ORDER BY occurred DESC,event_key LIMIT ?""",(user_id,limit)).fetchall()
+    return [dict(row, label=label(row["label"])) for row in rows]

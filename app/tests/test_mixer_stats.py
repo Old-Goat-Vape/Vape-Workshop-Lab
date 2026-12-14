@@ -117,7 +117,7 @@ class MixerStatsTests(unittest.TestCase):
         check(False)
         with base.flask_app.app_context():
             db=get_db()
-            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',1000)")
+            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',50000)")
             db.commit()
         check(True)
         page=BeautifulSoup(self.client.get("/profile/member1").data,"html.parser")
@@ -185,7 +185,7 @@ class MixerStatsTests(unittest.TestCase):
             with base.flask_app.app_context():
                 self.assertEqual(users_repo.fetch_user_role(1),"admin")
             self.assertEqual(self.client.post("/profile/member1",data=dict(data,action="revoke")).status_code,303)
-            self.assertIn(b"Level 1",self.client.get("/profile/member1").data)
+            self.assertIn(b"Level 2",self.client.get("/profile/member1").data)
 
     def test_recipe_awards_are_admin_recorded_and_publicly_displayed(self):
         with base.flask_app.app_context():
