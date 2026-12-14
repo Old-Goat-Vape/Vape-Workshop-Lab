@@ -33,7 +33,9 @@ class MixerRankFoundationTest(unittest.TestCase):
             self.assertEqual(rank.rank_for_xp(threshold)["name"],name)
             if i:
                 self.assertEqual(rank.rank_for_xp(threshold-1)["level"],i)
+        self.assertEqual(rank.rank_for_xp(999999)["level"],8)
         self.assertEqual(rank.rank_for_xp(1000000)["level"],9)
+        self.assertEqual(rank.rank_for_xp(1000000)["name"],"Master Mixer")
 
     def test_assessment_idempotence(self):
         self.assertFalse(rank.award_safety_assessment(1,["wrong"]*3))
@@ -44,14 +46,15 @@ class MixerRankFoundationTest(unittest.TestCase):
     def test_approved_only(self):
         self.db.executemany("INSERT INTO sensory_descriptor_suggestions VALUES(?,?,?)",
                             [(1,"added",2),(1,"added",1),(1,"pending",None),(1,"declined",2),(3,"added",2)])
-        self.assertEqual(rank.progress(1)["xp"],25)
-        self.assertEqual(rank.progress(3)["xp"],25)
+        # Approved contributions are now materialized into the permanent ledger.
+        self.assertEqual(rank.progress(1)["xp"],0)
+        self.assertEqual(rank.progress(3)["xp"],0)
 
     def test_preference_boundary(self):
         self.assertEqual(rank.preferred_mode(None),"guided")
-        self.db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'test',999)")
+        self.db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'test',49999)")
         self.assertEqual(rank.preferred_mode(1),"guided")
-        self.db.execute("UPDATE mixer_xp_events SET xp=1000")
+        self.db.execute("UPDATE mixer_xp_events SET xp=50000")
         self.assertEqual(rank.preferred_mode(1),"quick")
         self.db.execute("INSERT INTO mixer_preferences VALUES(1,'guided')")
         self.assertEqual(rank.preferred_mode(1),"guided")

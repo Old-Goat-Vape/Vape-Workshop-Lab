@@ -117,7 +117,7 @@ class MixerStatsTests(unittest.TestCase):
         check(False)
         with base.flask_app.app_context():
             db=get_db()
-            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',1000)")
+            db.execute("INSERT INTO mixer_xp_events(user_id,event_key,xp) VALUES(1,'fixture',50000)")
             db.commit()
         check(True)
         page=BeautifulSoup(self.client.get("/profile/member1").data,"html.parser")

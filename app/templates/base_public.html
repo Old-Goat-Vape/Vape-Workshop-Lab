@@ -52,5 +52,26 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
     {% include "partials/tvw_app_header_script.html" %}
     {% block scripts %}{% endblock %}
+
+<script>
+(function () {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async function (...args) {
+        const response = await nativeFetch(...args);
+        const xp = Number(response.headers.get('X-Workshop-XP'));
+        if (response.ok && new URL(response.url, location.href).origin === location.origin &&
+                Number.isSafeInteger(xp) && xp > 0) {
+            const notice = document.createElement('div');
+            notice.className = 'alert alert-success shadow position-fixed bottom-0 end-0 m-3';
+            notice.style.zIndex = '1090';
+            notice.setAttribute('role', 'status');
+            notice.textContent = '+' + xp.toLocaleString() + ' XP earned';
+            document.body.appendChild(notice);
+            window.setTimeout(() => notice.remove(), 4000);
+        }
+        return response;
+    };
+})();
+</script>
 </body>
 </html>

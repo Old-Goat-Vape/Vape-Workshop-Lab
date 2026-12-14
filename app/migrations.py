@@ -1324,5 +1324,9 @@ def run_startup_migrations() -> dict:
     from services.batch_steeping_service import snapshot as snapshot_batch_steep
     snapshot_batch_steep(db=db)
     db.commit()
+    from services.workshop_xp_service import reconcile
+    credited = reconcile(db)
+    if credited:
+        print(f"[workshop-xp] credited {sum(credited.values())} XP to {len(credited)} members")
     return {"added_columns": added, "count": len(added)}
 

@@ -260,6 +260,30 @@ from services.recipe_artwork_service import recipe_artwork
 app.jinja_env.globals['recipe_artwork'] = recipe_artwork
 
 
+@app.after_request
+def credit_workshop_activity(response):
+    # Use committed facts, never client-submitted XP or quantities.
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE") or response.status_code >= 400:
+        return response
+    uid = session.get("user_id")
+    if uid is None:
+        return response
+    from services.workshop_xp_service import reconcile
+    try:
+        credited = reconcile()
+    except sqlite3.Error:
+        # A successful recipe/mix write must not be reported as failed solely
+        # because XP bookkeeping was unavailable. Startup reconciliation repairs it.
+        app.logger.exception("Workshop XP reconciliation failed")
+        return response
+    earned = credited.get(int(uid), 0)
+    if earned:
+        response.headers["X-Workshop-XP"] = str(earned)
+        if not response.is_json:
+            flash(f"+{earned:,} XP earned", "success")
+    return response
+
+
 @app.context_processor
 def inject_global_data():
     """

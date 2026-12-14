@@ -4,9 +4,9 @@ import os
 from db import get_db
 
 RANKS = (
-    ("Kid", 0), ("Apprentice", 50), ("Mixing Rookie", 150),
-    ("Mixer", 300), ("Craftsman", 600), ("Experienced Mixer", 1000),
-    ("Artisan", 1600), ("Alchemist", 2500), ("Master Mixer", 4000),
+    ("Kid", 0), ("Apprentice", 50), ("Mixing Rookie", 500),
+    ("Mixer", 2500), ("Craftsman", 10000), ("Experienced Mixer", 50000),
+    ("Artisan", 150000), ("Alchemist", 400000), ("Master Mixer", 1000000),
 )
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mixer_xp_events (
@@ -54,11 +54,7 @@ def ranks_for_users(user_ids):
     marks = ",".join("?" for _ in ids)
     db = get_db()
     rows = db.execute(f"""
-        SELECT u.id, COALESCE((SELECT SUM(xp) FROM mixer_xp_events WHERE user_id=u.id),0)
-          + 25 * (SELECT COUNT(*) FROM sensory_descriptor_suggestions
-                   WHERE requester_id=u.id AND status='added' AND reviewed_by<>u.id)
-          + 25 * (SELECT COUNT(DISTINCT identity_key) FROM flavour_requests
-                   WHERE requester_id=u.id AND status='added' AND reviewed_by<>u.id) AS xp,
+        SELECT u.id, COALESCE((SELECT SUM(xp) FROM mixer_xp_events WHERE user_id=u.id),0) AS xp,
           a.awarded_at, a.reason
         FROM users u LEFT JOIN mixer_founder_awards a ON a.user_id=u.id
         WHERE u.id IN ({marks})

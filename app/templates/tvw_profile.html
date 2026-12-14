@@ -6,12 +6,12 @@
   <header class="card card-body mb-4">
     <div class="d-flex align-items-center gap-3 flex-wrap">
       <img src="{{ url_for('static', filename='img/ranks/rank-' ~ rank.level ~ '.svg') }}" width="88" height="88" alt="{{ rank.name }} badge">
-      <div><p class="text-secondary mb-1">Level {{ rank.level }} · <span class="tvw-mixer-badge">{{ rank.name }}</span></p><h1>{{ profile_user.display_name or profile_user.username }}</h1><p class="mb-0 text-secondary">@{{ profile_user.username }} · {{ rank.xp }} XP</p></div>
+      <div><p class="text-secondary mb-1">Level {{ rank.level }} · <span class="tvw-mixer-badge">{{ rank.name }}</span></p><h1>{{ profile_user.display_name or profile_user.username }}</h1><p class="mb-0 text-secondary">@{{ profile_user.username }} · {{ "{:,}".format(rank.xp) }} XP</p></div>
     </div>
     {% if profile_user.bio %}<p class="mt-3 mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ profile_user.bio }}</p>{% endif %}
     {% if rank.awarded_at %}<p class="mt-3 mb-0 text-warning">Founder's distinction · {{ rank.awarded_at[:10] }}{% if rank.reason %} · {{ rank.reason }}{% endif %}</p>{% endif %}
     {% if rank.next_name and rank.level != 10 %}
-      <label class="mt-3" for="rankProgress">{{ rank.remaining }} XP to {{ rank.next_name }}</label>
+      <label class="mt-3" for="rankProgress">{{ "{:,}".format(rank.remaining) }} XP to {{ rank.next_name }}</label>
       <progress id="rankProgress" class="w-100" value="{{ rank.percent }}" max="100"></progress>
     {% elif rank.level == 9 %}<p class="mt-3 mb-0">Highest earnable rank achieved.</p>{% endif %}
     <p class="small text-secondary mt-2 mb-0">Experience rank is separate from account permissions. Kid denotes an adult beginner, not age.</p>
@@ -34,9 +34,9 @@
       </form>
     </section>
     <section class="card card-body mb-4"><h2 class="h4">Learning and contributions</h2>
-      <p>XP recognises knowledge and verified contributions, not how much or how often you mix. Approved new vocabulary and catalogue contributions receive 25 XP each.</p>
+      <p>XP recognises recorded Workshop activity, learning and contributions. Original recipes earn 100 XP, completed mixes 25 XP, published recipes 50 XP, flavour reviews 100 XP, structured assessments 150 XP, meaningful formula revisions and batch notes 25 XP. No points for previews, batch volume, purchases or duplicate submissions. Master Mixer requires 1,000,000 XP.</p>
       <details class="mb-3"><summary>Recent XP history</summary>
-        <ul class="list-group list-group-flush mt-2">{% for event in xp_history %}<li class="list-group-item d-flex justify-content-between gap-2"><span>{{ 'Safety assessment' if event.label=='safety-assessment-v1' else event.label }}<small class="d-block text-secondary">{{ event.occurred }}</small></span><strong>+{{ event.xp }} XP</strong></li>{% else %}<li class="list-group-item">No XP recorded yet.</li>{% endfor %}</ul>
+        <ul class="list-group list-group-flush mt-2">{% for event in xp_history %}<li class="list-group-item d-flex justify-content-between gap-2"><span>{{ event.label }}<small class="d-block text-secondary">{{ event.occurred }}</small></span><strong>+{{ event.xp }} XP</strong></li>{% else %}<li class="list-group-item">No XP recorded yet.</li>{% endfor %}</ul>
       </details>
       {% if safety_done %}<p class="mb-0">Safety assessment completed · 50 XP</p>{% else %}
       <details><summary>Safety assessment · 50 XP (once)</summary>
