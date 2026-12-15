@@ -51,12 +51,13 @@ def main():
         details=report.pop("identity_conflict_details")
         report["identity_conflict_counts"]=dict(Counter(x["reason"] for x in details))
         report["identity_conflict_sample"]=details[:3]
-        report["catalogue_resolution_details"]=report["catalogue_resolution_details"][:3]
+        report["catalogue_resolution_details"]=report["catalogue_resolution_details"][:2]
+        report.pop("legacy_brand_examples",None)
         review=report.pop("candidate_review")
         report["candidate_review"]=[
             {"product":f'{x["brand"]} {x["name"]}',"id":x["product_id"],
              "similar":[f'{r["brand"]} {r["name"]} (ref {r["id"]})' for r in x["similar_existing"]]}
-            for x in review[:25]]
+            for x in review]
     print(json.dumps(report,indent=2,default=str))
     return 0
 

@@ -56,6 +56,7 @@ def concentrate_identity(brand, title):
         # BLCK-only paired labels observed in the migrated WooCommerce feed.
         # Do not make these short, ambiguous abbreviations global aliases.
         paired_aliases = {("SA", "SSA/SUPA"): "SSA",
+                          ("SA", "S/SUPA"): "SSA",
                           ("MOL", "MB"): "MOL",
                           ("LCLC", "LCL"): "LCL"}
         paired = paired_aliases.get((_text(brand).upper(), _text(label).upper()))
@@ -231,15 +232,21 @@ def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, 
 
 
 def audit_identity_key(key):
-    """Only the two verified FA spelling pairs; never globally remove spaces."""
+    """Explicit retailer naming corrections; no fuzzy identity matches."""
     import json
     if not key:
         return key
     parts = json.loads(key)
-    if parts[:2] == ["Flavor","fa"]:
-        aliases = {"black currant":"blackcurrant","passion fruit":"passionfruit"}
-        if parts[2] in aliases:
-            parts[2] = aliases[parts[2]]
+    if parts[0] == "Flavor":
+        aliases = {
+            ("fa","black currant"):"blackcurrant",
+            ("fa","passion fruit"):"passionfruit",
+            ("wf","sour ball candy concentrate sc"):"sour ball candy sc",
+            ("mol","dark blackberrry"):"dark blackberry",
+        }
+        corrected = aliases.get(tuple(parts[1:]))
+        if corrected:
+            parts[2] = corrected
             return json.dumps(parts,separators=(",",":"))
     return key
 
@@ -294,6 +301,7 @@ def build_concentrate_report(parents, variations, db):
     legacy_brand_examples = defaultdict(list)
     legacy_aliases = {"SA":"SSA", "SSA/SUPA":"SSA", "LCLC":"LCL", "MB":"MOL"}
     alias_rows = defaultdict(list)
+    alias_keys_by_ref = {}
     active_rows = defaultdict(list)
     same_brand_rows = defaultdict(list)
     for row in db.execute("SELECT id,brand,name,category,source,active FROM flavor_reference"):
@@ -301,9 +309,19 @@ def build_concentrate_report(parents, variations, db):
         display_row = {"id":row["id"],"brand":row["brand"],"name":row["name"],"source":row["source"],
                        "active":row["active"] is None or bool(row["active"])}
         if row["source"] == "BLCK" and row_brand in legacy_aliases:
-            alias_key = canonical_item(legacy_aliases[row_brand],row["name"],row["category"])[2]
-            if alias_key:
-                alias_rows[audit_identity_key(alias_key)].append(display_row)
+            # Old BLCK records retain retailer suffixes in their names.
+            # Apply the supplier parser to those names, then the verified brand
+            # alias. Preserve category and never reinterpret unrelated sources.
+            if _text(row["category"]).casefold() in {"flavor","flavour"}:
+                try:
+                    _, clean, _ = concentrate_identity(row["brand"], row["name"])
+                    alias_key = audit_identity_key(canonical_item(
+                        legacy_aliases[row_brand],clean,row["category"])[2])
+                except ValueError:
+                    alias_key = None
+                if alias_key:
+                    alias_rows[alias_key].append(display_row)
+                    alias_keys_by_ref[row["id"]] = alias_key
             if len(legacy_brand_examples[row_brand]) < 6:
                 legacy_brand_examples[row_brand].append({**display_row,"category":row["category"]})
         canon_brand, _, canon_key = canonical_item(row["brand"],row["name"],row["category"])
@@ -339,6 +357,18 @@ def build_concentrate_report(parents, variations, db):
             if key and ref:
                 catalogue_targets[key].add((row["id"],ref))
                 visible_links[ref].add(row["id"])
+                # Only accept an alias for a visible entry if its own
+                # legacy label and cleaned name agree with its reference.
+                legacy_brand = _text(row["brand"]).upper()
+                if ref in alias_keys_by_ref and legacy_brand in legacy_aliases:
+                    try:
+                        _, clean, _ = concentrate_identity(row["brand"],row["canonical_name"])
+                        alias_key = audit_identity_key(canonical_item(
+                            legacy_aliases[legacy_brand],clean,row["category"])[2])
+                    except ValueError:
+                        alias_key = None
+                    if alias_key == alias_keys_by_ref[ref]:
+                        catalogue_targets[alias_key].add((row["id"],ref))
     matches, candidates, conflicts, alias_matches = [], [], [], []
     catalogue_resolutions = []
     raw_reference_conflicts = 0
@@ -381,12 +411,12 @@ def build_concentrate_report(parents, variations, db):
                                      "legacy_references":legacy})
         elif targets:
             matched_target_ids.update(targets)
-            if key in indexed_targets:
+            if not any(r["id"] in targets for r in legacy):
                 matches.append(product)
             else:
                 # This is a proposed reuse of a legacy ID, not a DB rename.
                 alias_matches.append({"product_id":product["source_product_id"],"brand":product["brand"],
-                                      "name":product["name"],"reference":legacy[0] if len(legacy)==1 else
+                                      "name":product["name"],"reference":
                                       next(r for r in legacy if r["id"] in targets)})
         else:
             candidates.append(product)

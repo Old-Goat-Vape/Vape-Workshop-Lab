@@ -308,3 +308,31 @@ class TestVerifiedFASpellingResolution(unittest.TestCase):
         self.assertEqual(result["catalogue_resolution_details"][0]["reference_id"],565)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],3)
         db.close()
+
+
+class TestLegacyRetailerSuffixes(TestLegacyAliasAudit):
+    def test_lcl_suffix_keeps_id(self):
+        self.db.execute("INSERT INTO flavor_reference VALUES(1,'LCLC','Brown Sugar Concentrate (LCL)','Flavor','BLCK',1,3)")
+        result=self.report()
+        self.assertEqual(result["legacy_alias_matches"],1)
+        self.assertEqual(result["potential_new_flavours"],0)
+        self.assertEqual(result["legacy_alias_match_details"][0]["reference"]["id"],1)
+
+    def test_ssa_old_suffix_keeps_id(self):
+        self.sample["parent"]["brands"]=[{"name":"SA"}]
+        self.sample["parent"]["name"]="Brown Sugar Concentrate (SSA/SUPA)^"
+        for row in self.sample["variants"]:
+            row["name"]=self.sample["parent"]["name"]
+        self.db.execute("INSERT INTO flavor_reference VALUES(1,'SA','Brown Sugar Concentrate (S/SUPA)','Flavor','BLCK',1,3)")
+        result=self.report()
+        self.assertEqual(result["legacy_alias_matches"],1)
+        self.assertEqual(result["potential_new_flavours"],0)
+
+    def test_exact_retailer_typos(self):
+        from scrapers.blck_woocommerce import audit_identity_key
+        from config.catalogue_identity import canonical_item
+        def key(brand,name):
+            return audit_identity_key(canonical_item(brand,name,"Flavor")[2])
+        self.assertEqual(key("MOL","Dark Blackberrry"),key("MOL","Dark Blackberry"))
+        self.assertEqual(key("WF","Sour Ball Candy Concentrate SC"),key("WF","Sour Ball Candy SC"))
+        self.assertNotEqual(key("WF","Sour Ball Candy SC"),key("WF","Sour Ball Candy"))
