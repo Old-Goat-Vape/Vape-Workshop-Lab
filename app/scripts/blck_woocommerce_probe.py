@@ -45,7 +45,8 @@ def main():
             {"structured_brands":list(brands),"title_suffix":suffix,"count":count}
             for (brands,suffix),count in sorted(conflicts.items(),key=lambda item:(-item[1],item[0]))
         ]
-        report["potential_new_sample"] = report["potential_new_sample"][:20]
+        report.pop("potential_new_sample",None)
+        report["legacy_alias_match_details"] = report["legacy_alias_match_details"][:5]
         report["ambiguous_sample"] = report["ambiguous_sample"][:5]
     print(json.dumps(report,indent=2,default=str))
     return 0

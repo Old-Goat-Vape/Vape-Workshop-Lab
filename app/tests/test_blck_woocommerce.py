@@ -185,3 +185,60 @@ class TestMigrationDiagnostics(unittest.TestCase):
         self.assertEqual(result["rejected"][0]["title_suffix"],"TFA")
         self.assertEqual(result["legacy_missing_by_category"],{"Flavor":1})
         db.close()
+
+
+class TestLegacyAliasAudit(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        self.db=sqlite3.connect(":memory:")
+        self.db.row_factory=sqlite3.Row
+        self.db.execute("CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml)")
+        fixture=Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json"
+        self.sample=json.loads(fixture.read_text())
+        self.sample["parent"]["brands"]=[{"name":"LCLC"}]
+        self.sample["parent"]["name"]="Brown Sugar Concentrate (LCL)"
+        for v in self.sample["variants"]:
+            v["name"]=self.sample["parent"]["name"]
+
+    def tearDown(self):
+        self.db.close()
+
+    def report(self):
+        from scrapers.blck_woocommerce import build_concentrate_report
+        return build_concentrate_report([self.sample["parent"]],self.sample["variants"],self.db)
+
+    def add(self,id,brand,source="BLCK",active=1):
+        self.db.execute("INSERT INTO flavor_reference VALUES(?,?,?,?,?,?,?)",
+                        (id,brand,"Brown Sugar","Flavor",source,active,3))
+
+    def test_unique_legacy_alias_reuses_existing_id_in_report(self):
+        self.add(1,"LCLC")
+        self.db.commit()
+        self.db.execute("PRAGMA query_only=ON")
+        result=self.report()
+        self.assertEqual(result["legacy_alias_matches"],1)
+        self.assertEqual(result["matched_existing"],1)
+        self.assertEqual(result["potential_new_flavours"],0)
+        self.assertEqual(result["legacy_missing_by_category"],{})
+        self.assertEqual(result["legacy_alias_match_details"][0]["reference"]["id"],1)
+        self.assertEqual(self.db.execute("SELECT brand FROM flavor_reference").fetchone()[0],"LCLC")
+
+    def test_canonical_and_legacy_duplicate_are_ambiguous(self):
+        self.add(1,"LCLC")
+        self.add(2,"LCL")
+        result=self.report()
+        self.assertEqual(result["ambiguous_concentrates"],1)
+        self.assertEqual(result["identity_conflict_details"][0]["reference_ids"],[1,2])
+
+    def test_unrelated_source_is_only_suggestion(self):
+        self.add(1,"LCLC","VC")
+        result=self.report()
+        self.assertEqual(result["legacy_alias_matches"],0)
+        self.assertEqual(result["potential_new_flavours"],1)
+        self.assertEqual(result["candidate_review"][0]["similar_existing"][0]["id"],1)
+
+    def test_inactive_alias_is_not_new_flavour(self):
+        self.add(1,"LCLC",active=0)
+        result=self.report()
+        self.assertEqual(result["ambiguous_concentrates"],1)
+        self.assertEqual(result["potential_new_flavours"],0)

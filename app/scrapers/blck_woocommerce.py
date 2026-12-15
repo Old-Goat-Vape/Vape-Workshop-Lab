@@ -274,7 +274,26 @@ def build_concentrate_report(parents, variations, db):
     old_blck = set()
     old_blck_by_category = defaultdict(set)
     legacy_alias_brand_counts = Counter()
-    for row in db.execute("SELECT brand,name,category,source FROM flavor_reference"):
+    legacy_aliases = {"SA":"SSA", "SSA/SUPA":"SSA", "LCLC":"LCL", "MB":"MOL"}
+    alias_rows = defaultdict(list)
+    active_rows = defaultdict(list)
+    same_brand_rows = defaultdict(list)
+    for row in db.execute("SELECT id,brand,name,category,source,active FROM flavor_reference"):
+        row_brand = _text(row["brand"]).upper()
+        display_row = {"id":row["id"],"brand":row["brand"],"name":row["name"],"source":row["source"],
+                       "active":row["active"] is None or bool(row["active"])}
+        if row["source"] == "BLCK" and row_brand in legacy_aliases:
+            alias_key = canonical_item(legacy_aliases[row_brand],row["name"],row["category"])[2]
+            if alias_key:
+                alias_rows[alias_key].append(display_row)
+        canon_brand, _, canon_key = canonical_item(row["brand"],row["name"],row["category"])
+        if canon_key and display_row["active"]:
+            active_rows[canon_key].append(display_row)
+        if _text(row["category"]).casefold() in {"flavor","flavour"}:
+            same_brand_rows[canon_brand].append(display_row)
+        # Include legacy labels in suggestions even if their source is not BLCK.
+        if row_brand in legacy_aliases:
+            same_brand_rows[legacy_aliases[row_brand]].append(display_row)
         key = canonical_item(row["brand"],row["name"],row["category"])[2]
         if _text(row["brand"]).upper() in {"SA","SSA/SUPA","SSA","MOL","MB","LCL","LCLC","BLCK"}:
             if _text(row["category"]).casefold() in {"flavor","flavour"}:
@@ -284,21 +303,77 @@ def build_concentrate_report(parents, variations, db):
             if row["source"] == "BLCK":
                 old_blck.add(key)
                 old_blck_by_category[str(row["category"] or "(unspecified)")].add(key)
-    matches = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] in old]
-    candidates = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] not in all_keys
-                  and p["identity"] not in old]
-    conflicts = [p for p in parsed if incoming[p["identity"]]>1 or
-                 (p["identity"] in all_keys and p["identity"] not in old)]
+    matches, candidates, conflicts, alias_matches = [], [], [], []
+    conflict_details = []
+    matched_target_ids = set()
+    for product in parsed:
+        key = product["identity"]
+        legacy = alias_rows.get(key, [])
+        targets = {r["id"] for r in active_rows.get(key, [])}
+        if key in old:
+            targets.add(old[key])
+        targets.update(r["id"] for r in legacy if r["active"])
+        # Never silently choose one of two competing records, or revive an
+        # inactive alias. Existing merge redirects are honored by the index.
+        reason = None
+        if incoming[key] > 1:
+            reason = "Multiple incoming products share one identity"
+        elif len(targets) > 1:
+            reason = "Multiple existing active reference IDs"
+        elif not targets and (key in all_keys or legacy):
+            reason = "Only inactive or unresolved existing references"
+        if reason:
+            conflicts.append(product)
+            conflict_details.append({"product_id":product["source_product_id"],"name":product["name"],
+                                     "brand":product["brand"],"reason":reason,
+                                     "reference_ids":sorted(targets),
+                                     "legacy_references":legacy})
+        elif targets:
+            matched_target_ids.update(targets)
+            if key in old:
+                matches.append(product)
+            else:
+                # This is a proposed reuse of a legacy ID, not a DB rename.
+                alias_matches.append({"product_id":product["source_product_id"],"brand":product["brand"],
+                                      "name":product["name"],"reference":legacy[0] if len(legacy)==1 else
+                                      next(r for r in legacy if r["id"] in targets)})
+        else:
+            candidates.append(product)
+    from difflib import SequenceMatcher
+    from config.canonical_library_brands import normalize_flavor_identity_name
+    candidate_review = []
+    for product in candidates:
+        name_key = normalize_flavor_identity_name(product["name"])
+        scored = []
+        for row in same_brand_rows.get(product["brand"], []):
+            other = normalize_flavor_identity_name(row["name"])
+            score = SequenceMatcher(None,name_key,other).ratio()
+            if score >= .70:
+                scored.append((score,row))
+        scored.sort(key=lambda pair:(-pair[0],pair[1]["id"]))
+        candidate_review.append({"product_id":product["source_product_id"],"brand":product["brand"],
+                                 "name":product["name"],
+                                 "similar_existing":[{**r,"similarity":round(score,3)}
+                                                     for score,r in scored[:3]]})
+    # Count missing old identities by actual reference ID coverage; an alias
+    # match covers the original legacy key without renaming it.
+    covered_legacy_keys = {canonical_item(r["brand"],r["name"],r["category"])[2]
+                           for r in db.execute("SELECT id,brand,name,category FROM flavor_reference WHERE source='BLCK'")
+                           if r["id"] in matched_target_ids}
+    covered_legacy_keys.update(incoming)
     def display(p):
         return {"product_id":p["source_product_id"],"brand":p["brand"],"name":p["name"],
                 "variant_count":len(p["variants"])}
     return {"parent_records":len(parents),"variation_records":len(variations),
             "orphan_variation_count":len(orphan_variants),"orphan_variation_sample":orphan_variants[:30],
             "concentrates_parsed":len(parsed),"concentrates_rejected":len(rejected),
-            "matched_existing":len(matches),"potential_new_flavours":len(candidates),
+            "matched_existing":len(matches)+len(alias_matches),"direct_matches":len(matches),
+            "legacy_alias_matches":len(alias_matches),"legacy_alias_match_details":alias_matches,
+            "potential_new_flavours":len(candidates),"candidate_review":candidate_review,
+            "identity_conflict_details":conflict_details,
             "ambiguous_concentrates":len(conflicts),
-            "legacy_blck_identities_not_in_parsed_feed":len(old_blck-set(incoming)),
-            "legacy_missing_by_category":{k:len(v-set(incoming)) for k,v in sorted(old_blck_by_category.items()) if v-set(incoming)},
+            "legacy_blck_identities_not_in_parsed_feed":len(old_blck-covered_legacy_keys),
+            "legacy_missing_by_category":{k:len(v-covered_legacy_keys) for k,v in sorted(old_blck_by_category.items()) if v-covered_legacy_keys},
             "existing_alias_brand_counts":dict(sorted(legacy_alias_brand_counts.items())),
             "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
             "ambiguous_sample":[display(p) for p in conflicts[:30]],
