@@ -44,7 +44,7 @@ _SOURCE_SQL = {
 }
 
 _SOURCE_NOTES = {
-    "blck": "Commercial price upsert (Shopify products.json)",
+    "blck": "WooCommerce Store API · matched concentrates only; other categories historical",
     "clyrolinx": "Commercial price upsert (WooCommerce Store API)",
     "vc_flavours": "Enrichment only — does not write commercial prices",
     "vc_dtl": "Recipe reference scrape — not a shop price source",
@@ -340,12 +340,23 @@ def _data_freshness(db, scraper_name: str) -> Dict[str, Any]:
           AND COALESCE(last_scraped,'') <> ''
         """
     ).fetchone()["v"]
-    return {
+    result = {
         "products_in_db": product_count,
         "priced_in_db": priced_count,
         "newest_last_scraped": newest,
         "oldest_active_priced_scraped": oldest_priced,
     }
+    if scraper_name == "blck" and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='blck_product_variants'").fetchone():
+        packs=db.execute("""SELECT COUNT(*) AS total,
+            SUM(CASE WHEN available=1 THEN 1 ELSE 0 END) AS active,
+            MAX(CASE WHEN available=1 THEN last_scraped END) AS newest,
+            MIN(CASE WHEN available=1 THEN last_scraped END) AS oldest,
+            MAX(CASE WHEN source_variant_id LIKE 'woo:%' THEN last_scraped END) AS newest_woo
+            FROM blck_product_variants WHERE source='BLCK'""").fetchone()
+        result.update(pack_variants=packs["total"],active_pack_variants=packs["active"] or 0,
+                      newest_active_pack_scraped=packs["newest"],oldest_active_pack_scraped=packs["oldest"],
+                      newest_woo_pack_scraped=packs["newest_woo"])
+    return result
 
 
 def _visual_state(latest: Optional[Dict[str, Any]]) -> str:
@@ -358,8 +369,10 @@ def _visual_state(latest: Optional[Dict[str, Any]]) -> str:
         return "stale"
     if st in {"error", "failed"}:
         return "failed"
-    if st in {"success", "partial"}:
+    if st == "success":
         return "success"
+    if st == "partial":
+        return "partial"
     return "stale"
 
 
@@ -393,7 +406,7 @@ def scraper_health_report() -> Dict[str, Any]:
             """
             SELECT id, scraper_name, run_type, run_key, started_at, completed_at, status, summary_json
             FROM scraper_runs
-            WHERE (scraper_name = ? OR (? = 'vc_dtl' AND (scraper_name LIKE 'vc_dtl_%' OR scraper_name IN ('vc_recipes','vc_recipes_dtl')))) AND status IN ('success', 'partial')
+            WHERE (scraper_name = ? OR (? = 'vc_dtl' AND (scraper_name LIKE 'vc_dtl_%' OR scraper_name IN ('vc_recipes','vc_recipes_dtl')))) AND status = 'success'
             ORDER BY id DESC LIMIT 1
             """,
             (name, name),
@@ -448,6 +461,9 @@ def scraper_health_report() -> Dict[str, Any]:
                 "skipped": (latest or {}).get("skipped", 0),
                 "parsed": (latest or {}).get("parsed", 0),
                 "error_message": current_error,
+                "progress": (latest or {}).get("summary",{}).get("progress"),
+                "message": (latest or {}).get("summary",{}).get("message"),
+                "scope": (latest or {}).get("summary",{}).get("scope"),
             }
             if latest
             else None,
@@ -551,9 +567,22 @@ def verify_latest_scraper_run(scraper_name: str) -> Dict[str, Any]:
     ).fetchone()["c"]
     _check(int(open_started) == 0 or st == "started", "no_extra_started_rows", f"open_started={open_started}")
 
+    if name=="blck" and st in {"success","partial"} and latest.get("summary",{}).get("variants_upserted",0):
+        # A price-reference timestamp is not proof that pack offers were refreshed.
+        if "newest_woo_pack_scraped" in freshness:
+            start=str(latest.get("started_at") or "")[:19].replace("T"," ")
+            end=str(latest.get("completed_at") or "")[:19].replace("T"," ")
+            newest=str(freshness.get("newest_woo_pack_scraped") or "")[:19].replace("T"," ")
+            _check(bool(newest) and start<=newest<=end,"woo_pack_timestamp_from_run",f"newest WooCommerce pack={newest}")
+        else:
+            _check(False,"woo_pack_timestamp_from_run","Pack table missing")
     ok_all = all(c["ok"] for c in checks)
+    # A valid error record is not a successful refresh.
+    result_status = st if ok_all and st in {"success","partial"} else "error"
     return {
-        "status": "success" if ok_all else "error",
+        "status": result_status,
+        "record_integrity": "valid" if ok_all else "invalid",
+        "refresh_outcome": st,
         "scraper": name,
         "latest_run": {
             "run_id": latest.get("run_id"),
@@ -789,8 +818,63 @@ def create_flavor_alias_from_admin_queue(*, actor_id: int, alias_raw: str, brand
     }, 200
 
 
+def _start_blck_background(*, actor_id: int) -> Tuple[Dict[str, Any], int]:
+    """Reserve one run in SQLite, then download outside the HTTP request."""
+    from flask import current_app
+    db=get_db()
+    app=current_app._get_current_object()
+    abandon_stale_scraper_runs()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        active=db.execute("""SELECT id FROM scraper_runs WHERE scraper_name='blck'
+            AND status='started' AND completed_at IS NULL ORDER BY id DESC LIMIT 1""").fetchone()
+        if active:
+            db.commit()
+            return {"status":"started","scraper":"blck","run_id":active["id"],
+                    "message":"BLCK refresh already running."},202
+        run_id=int(db.execute("""INSERT INTO scraper_runs(scraper_name,run_type,run_key,started_at,status,summary_json)
+            VALUES('blck','manual','',?,'started',?)""",
+            (datetime.now().isoformat(sep=" ",timespec="seconds"),json.dumps({"progress":{"stage":"queued"}}))).lastrowid)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    def worker():
+        with app.app_context():
+            job_db=get_db()
+            def progress(info):
+                cur=job_db.execute("""UPDATE scraper_runs SET summary_json=?
+                    WHERE id=? AND status='started' AND completed_at IS NULL""",
+                    (json.dumps({"status":"started","run_id":run_id,"progress":info}),run_id))
+                job_db.commit()
+                if cur.rowcount!=1:
+                    raise RuntimeError("BLCK run no longer active")
+            try:
+                result=scrape_vc_flavors(job_db,limit_pages=30,time_budget_s=900,progress=progress)
+                result={"scraper":"blck",**result}
+                _finish_scraper_run(run_id=run_id,status=result["status"],summary=result)
+                _log_admin_action(actor_id=actor_id,action="SCRAPER_RUN",
+                                  details=f"blck background run_id={run_id} status={result['status']}")
+                job_db.commit()
+            except Exception as exc:
+                job_db.rollback()
+                _finish_scraper_run(run_id=run_id,status="error",summary={"scraper":"blck","message":str(exc)})
+    try:
+        threading.Thread(target=worker,name=f"blck-refresh-{run_id}",daemon=True).start()
+    except Exception as exc:
+        _finish_scraper_run(run_id=run_id,status="error",summary={"message":str(exc)})
+        return {"status":"error","scraper":"blck","run_id":run_id,"message":str(exc)},500
+    return {"status":"started","scraper":"blck","run_id":run_id,
+            "message":"BLCK refresh running independently of this page. Follow the run in Scraper Health."},202
+
+
 def _run_single_scraper(name: str, *, actor_id: int, run_type: str, run_key: str = "") -> Tuple[Dict[str, Any], int]:
     name = _normalize_scraper_token(name)
+    if name=="blck":
+        if run_type=="manual":
+            return _start_blck_background(actor_id=actor_id)
+        return {"status":"skipped","scraper":"blck","message":"BLCK remains manual until remaining costing categories are verified."},200
     db = get_db()
     run_name = "vc_dtl" if name.startswith("vc_dtl") or name in {"vc_recipes", "vc_recipes_dtl"} else name
     run_id = _start_scraper_run(scraper_name=run_name, run_type=run_type, run_key=run_key)
@@ -819,20 +903,6 @@ def _run_single_scraper(name: str, *, actor_id: int, run_type: str, run_key: str
                 details=f"clyrolinx run_id={run_id} added={len(added)} updated={updated} skipped={skipped}",
             )
             return _ok(result)
-
-        if name == "blck":
-            # Concentrate-only migration is intentionally manual until the
-            # remaining supplier categories/costing are validated.
-            if run_type != "manual":
-                return _ok({"status":"skipped","scraper":"blck","message":"WooCommerce concentrate migration: manual runs only until remaining costing categories are verified."})
-            res = scrape_vc_flavors(db, limit_pages=30)
-            result = {"status": "success", "scraper": "blck", **res}
-            _log_admin_action(
-                actor_id=actor_id,
-                action="SCRAPER_RUN",
-                details=f"blck run_id={run_id} added={res.get('added')} updated={res.get('updated')}",
-            )
-            return _ok(result, {"success": 200, "partial": 207, "error": 502}.get(result["status"], 502))
 
         if name in {"vc", "vc_flavours", "vc_flavors"}:
             res = run_vc_scraper(db, delay_s=0.5, commit_batch=200)
@@ -1241,6 +1311,7 @@ def run_all_scrapers(*, actor_id: int, run_type: str = "manual", run_key: str = 
     monthly_scrapers_completed: List[str] = []
     monthly_scrapers_failed: List[str] = []
     monthly_scrapers_skipped: List[str] = []
+    background_runs: List[str] = []
     status_code = 200
     try:
         _log_admin_action(
@@ -1259,7 +1330,9 @@ def run_all_scrapers(*, actor_id: int, run_type: str = "manual", run_key: str = 
             aggregate["skipped"] += int(body.get("skipped") or 0)
             aggregate["errors"] += int(body.get("errors") or 0)
             st = str(body.get("status") or "").lower()
-            if st in {"skipped", "no_new_work"}:
+            if st == "started":
+                background_runs.append(scraper)
+            elif st in {"skipped", "no_new_work"}:
                 monthly_scrapers_skipped.append(scraper)
             elif code >= 400:
                 monthly_scrapers_failed.append(scraper)
@@ -1267,7 +1340,7 @@ def run_all_scrapers(*, actor_id: int, run_type: str = "manual", run_key: str = 
             else:
                 monthly_scrapers_completed.append(scraper)
         out = {
-            "status": "success" if aggregate["errors"] == 0 else "partial",
+            "status": "success" if aggregate["errors"] == 0 and not background_runs else "partial",
             "scraper": "all",
             "summary": aggregate,
             "results": results,
@@ -1276,6 +1349,7 @@ def run_all_scrapers(*, actor_id: int, run_type: str = "manual", run_key: str = 
             "monthly_scrapers_completed": monthly_scrapers_completed,
             "monthly_scrapers_failed": monthly_scrapers_failed,
             "monthly_scrapers_skipped": monthly_scrapers_skipped,
+            "background_runs":background_runs,
         }
         _finish_scraper_run(run_id=parent_run_id, status=out["status"], summary=out)
         _log_admin_action(

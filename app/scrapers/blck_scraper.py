@@ -439,7 +439,7 @@ def _scrape_shopify_fixture(db, limit_pages=30, *, fetch=None):
     return report("success", canonical)
 
 
-def scrape_vc_flavors(db, limit_pages=30, *, session=None, feed=None):
+def scrape_vc_flavors(db, limit_pages=30, *, session=None, feed=None, time_budget_s=80, progress=None):
     """Refresh existing, verified concentrate identities from the WooCommerce store.
 
     No fallback to Shopify. Fetch both complete collections before starting the
@@ -449,24 +449,31 @@ def scrape_vc_flavors(db, limit_pages=30, *, session=None, feed=None):
     from scrapers.blck_woocommerce import fetch_collection
     from services.blck_woo_rehearsal import rehearse
     db.row_factory = sqlite3.Row
+    stage='download_parents'
     try:
         if feed is None:
-            deadline = monotonic() + 80
+            deadline = monotonic() + time_budget_s
             if session is None:
                 with requests.Session() as client:
-                    parents = fetch_collection(client,max_pages=limit_pages,deadline=deadline)
-                    variants = fetch_collection(client,variations=True,max_pages=limit_pages,deadline=deadline)
+                    parents = fetch_collection(client,max_pages=limit_pages,deadline=deadline,on_page=progress)
+                    stage='download_variations'
+                    variants = fetch_collection(client,variations=True,max_pages=limit_pages,deadline=deadline,on_page=progress)
             else:
-                parents = fetch_collection(session,max_pages=limit_pages,deadline=deadline)
-                variants = fetch_collection(session,variations=True,max_pages=limit_pages,deadline=deadline)
+                parents = fetch_collection(session,max_pages=limit_pages,deadline=deadline,on_page=progress)
+                stage='download_variations'
+                variants = fetch_collection(session,variations=True,max_pages=limit_pages,deadline=deadline,on_page=progress)
             feed = {"parents":parents,"variations":variants}
+        stage='apply_matched_concentrates'
+        if progress:
+            progress({'stage':stage,'parent_records':len(feed['parents']),'variation_records':len(feed['variations'])})
         report = rehearse(db,feed,retire_stale=True)
     except Exception as exc:
         return {"status":"error","platform":"woocommerce","added":0,"updated":0,
-                "errors":1,"message":str(exc),"error_message":str(exc)}
+                "errors":1,"fatal_stage":stage,"message":str(exc),"error_message":str(exc)}
     return {"status":"partial","platform":"woocommerce","added":0,
             "updated":report.get("references_updated",0),
             "skipped":report["quarantined_conflicts"]+report["quarantined_candidates"],
+            "fetched":report["matched"]+report["quarantined_conflicts"]+report["quarantined_candidates"],
             "errors":0,**report,
             "message":"Matched concentrate offers refreshed. Unresolved identities and new candidates quarantined. Other categories and canonical base/nicotine prices remain historical and were not refreshed.",
             "scope":"concentrates_only","canonical_costing_refreshed":False}

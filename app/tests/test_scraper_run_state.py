@@ -243,6 +243,41 @@ class TestScraperRunStateReporting(unittest.TestCase):
         self.assertEqual(report["status"], "success")
         self.assertEqual(report["latest_run"]["run_id"], run_id)
 
+    def test_failed_refresh_valid_record_is_not_success(self):
+        self._insert_run("blck","error",completed=datetime.now(),summary={"message":"download timed out"})
+        report=self.svc.verify_latest_scraper_run("blck")
+        self.assertEqual(report["status"],"error")
+        self.assertEqual(report["record_integrity"],"valid")
+        self.assertEqual(report["refresh_outcome"],"error")
+
+    def test_partial_refresh_is_not_full_success(self):
+        self._insert_run("blck","success",completed=datetime.now()-timedelta(days=1))
+        self._insert_run("blck","partial",completed=datetime.now())
+        health=self.svc.scraper_health_report()["sources"]["blck"]
+        self.assertEqual(health["visual_state"],"partial")
+        self.assertEqual(health["last_success"]["run_id"],1)
+        self.assertEqual(self.svc.verify_latest_scraper_run("blck")["status"],"partial")
+
+    def test_pack_freshness_independent_of_reference(self):
+        self.db.execute("CREATE TABLE blck_product_variants(source,source_variant_id,available,last_scraped)")
+        self.db.execute("INSERT INTO blck_product_variants VALUES('BLCK','legacy',1,'2026-10-07 00:00:00')")
+        self.db.execute("INSERT INTO flavor_reference(brand,name,source,last_scraped) VALUES('TFA','A','BLCK','2026-12-01 00:00:00')")
+        self.db.commit()
+        row=self.svc.scraper_health_report()["sources"]["blck"]
+        self.assertEqual(row["newest_last_scraped"],"2026-12-01 00:00:00")
+        self.assertEqual(row["newest_active_pack_scraped"],"2026-10-07 00:00:00")
+
+    def test_background_start_is_nonblocking_and_deduplicated(self):
+        from flask import Flask
+        with Flask(__name__).app_context(),mock.patch.object(self.svc.threading,"Thread") as thread:
+            first,code=self.svc.trigger_scraper("blck",actor_id=6)
+            second,code2=self.svc.trigger_scraper("blck",actor_id=6)
+        self.assertEqual((code,code2),(202,202))
+        self.assertEqual(first["run_id"],second["run_id"])
+        thread.assert_called_once()
+        thread.return_value.start.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM scraper_runs").fetchone()[0],1)
+
     def test_failed_db_commit_reports_error_not_success(self):
         """If finish cannot persist, trigger path must surface error status."""
         run_id = self.svc._start_scraper_run(scraper_name="blck", run_type="manual")

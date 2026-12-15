@@ -977,7 +977,7 @@ def scraper_health():
 @role_required("Old Goat", "Master")
 def verify_scraper_run(scraper_name: str):
     body = svc.verify_latest_scraper_run(scraper_name)
-    code = 200 if body.get("status") == "success" else 409
+    code = 200 if body.get("status") == "success" else 207 if body.get("status") == "partial" else 409
     return jsonify(body), code
 
 
