@@ -40,6 +40,35 @@ def _available(row):
         raise ValueError("Missing stock/purchasability flags")
     return flags[0] and flags[1] and not flags[2]
 
+def concentrate_identity(brand, title):
+    """Remove known retailer decorations without collapsing formulation versions."""
+    from config.canonical_library_brands import canonical_library_brand
+    name = re.sub(r"[\s*^]+$", "", _text(title))
+    # Strip a manufacturer suffix only when it agrees with the structured brand.
+    # A trailing SL/ES belongs to Capella's product line, not the flavour name.
+    suffix = re.search(r"\s*\(([^()]*)\)\s*(SL|ES)?$", name, re.I)
+    if suffix:
+        label = suffix.group(1)
+        series = (suffix.group(2) or "").upper()
+        actual = canonical_library_brand(brand, "")
+        stated = canonical_library_brand(label, "")
+        cap_labels = {"CAP", "CAP (SL)", "CAP (ES)"}
+        same = actual == stated or (actual in cap_labels and stated in cap_labels)
+        if same:
+            if actual in cap_labels:
+                lines = {v for v in (actual, stated, f"CAP ({series})" if series else "CAP") if v != "CAP"}
+                if len(lines) > 1:
+                    raise ValueError("Conflicting Capella product lines")
+                brand = next(iter(lines)) if lines else actual
+            elif series:
+                raise ValueError("Unexpected product line marker")
+            name = name[:suffix.start()].rstrip()
+        elif re.search(r"\bconcentrate\s*\**\s*$", name[:suffix.start()], re.I):
+            raise ValueError("Manufacturer suffix conflicts with structured brand")
+    name = re.sub(r"\s+Concentrate[\s*^]*$", "", name, flags=re.I).strip()
+    return canonical_item(brand, name, "Flavor")
+
+
 def normalize_concentrate(parent, variants):
     """Normalize one explicitly classified concentrate. Fail closed on ambiguous data.
 
@@ -60,10 +89,7 @@ def normalize_concentrate(parent, variants):
     title = _text(parent.get("name"))
     if not title:
         raise ValueError("Missing product name")
-    # Only strip an explicitly matching trailing manufacturer; never infer from SKU.
-    name = re.sub(r"\s*\(\s*" + re.escape(brand) + r"\s*\)\s*$", "", title, flags=re.I)
-    name = re.sub(r"\s+Concentrate\s*$", "", name, flags=re.I).strip()
-    brand, name, identity = canonical_item(brand, name, "Flavor")
+    brand, name, identity = concentrate_identity(brand, title)
     if not identity:
         raise ValueError("Missing canonical flavour identity")
     product_url = _url(parent)

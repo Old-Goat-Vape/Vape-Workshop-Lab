@@ -101,3 +101,28 @@ class TestBulkWooCommerce(unittest.TestCase):
         self.assertEqual(result["concentrates_rejected"],0)
         self.assertEqual(db.execute("SELECT price_per_ml FROM flavor_reference").fetchone()[0],3)
         db.close()
+
+
+class TestRetailerNameCleanup(unittest.TestCase):
+    def test_observed_suffixes(self):
+        from scrapers.blck_woocommerce import concentrate_identity
+        for brand,title,expected in (
+            ("FW","Jungle Juice Concentrate (FW)^",("FW","Jungle Juice")),
+            ("FLV","Sweet Coconut Concentrate (FLV)^",("FLV","Sweet Coconut")),
+            ("FA","Pandoro Concentrate (FA)^",("FA","Pandoro")),
+            ("TFA","Banana Ripe Concentrate** (TFA)^",("TFA","Banana Ripe")),
+            ("VT","Devon Cream Concentrate (VT)^",("VT","Devon Cream")),
+            ("CAP","27 Fish Concentrate (CAP) SL^",("CAP (SL)","27 Fish")),
+            ("CAP (SL)","Biscuit Concentrate (CAP)",("CAP (SL)","Biscuit")),
+            ("CAP","Vanilla Custard V2 Concentrate (CAP)^",("CAP","Vanilla Custard V2")),
+            ("RF","Lychee Concentrate SC (RF)",("RF","Lychee Concentrate SC")),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(concentrate_identity(brand,title)[:2],expected)
+
+    def test_conflicting_brand_or_series_rejected(self):
+        from scrapers.blck_woocommerce import concentrate_identity
+        for brand,title in (("SA","Sweet Mint Concentrate (SSA/SUPA)"),
+                            ("CAP (ES)","27 Fish Concentrate (CAP) SL^")):
+            with self.assertRaises(ValueError):
+                concentrate_identity(brand,title)
