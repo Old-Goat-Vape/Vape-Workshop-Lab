@@ -116,13 +116,18 @@ class TestRetailerNameCleanup(unittest.TestCase):
             ("CAP (SL)","Biscuit Concentrate (CAP)",("CAP (SL)","Biscuit")),
             ("CAP","Vanilla Custard V2 Concentrate (CAP)^",("CAP","Vanilla Custard V2")),
             ("RF","Lychee Concentrate SC (RF)",("RF","Lychee Concentrate SC")),
+            ("SA","Vanilla Ice Cream Type Concentrate (SSA/SUPA)^",("SSA","Vanilla Ice Cream Type")),
+            ("MOL","Example Concentrate (MB)",("MOL","Example")),
+            ("LCLC","Tennis Biscuit Concentrate (LCL)",("LCL","Tennis Biscuit")),
+            ("CAP","Vanilla Whipped Cream Concentrate –",("CAP","Vanilla Whipped Cream")),
         ):
             with self.subTest(title=title):
                 self.assertEqual(concentrate_identity(brand,title)[:2],expected)
 
     def test_conflicting_brand_or_series_rejected(self):
         from scrapers.blck_woocommerce import concentrate_identity
-        for brand,title in (("SA","Sweet Mint Concentrate (SSA/SUPA)"),
+        for brand,title in (("SA","Sweet Mint Concentrate (MB)"),
+                            ("MOL","Sweet Mint Concentrate (LCL)"),
                             ("CAP (ES)","27 Fish Concentrate (CAP) SL^")):
             with self.assertRaises(ValueError):
                 concentrate_identity(brand,title)

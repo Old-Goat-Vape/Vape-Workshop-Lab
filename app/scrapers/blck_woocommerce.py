@@ -43,7 +43,7 @@ def _available(row):
 def concentrate_identity(brand, title):
     """Remove known retailer decorations without collapsing formulation versions."""
     from config.canonical_library_brands import canonical_library_brand
-    name = re.sub(r"[\s*^]+$", "", _text(title))
+    name = re.sub(r"[\s*^\u2013\u2014]+$", "", _text(title))
     # Strip a manufacturer suffix only when it agrees with the structured brand.
     # A trailing SL/ES belongs to Capella's product line, not the flavour name.
     suffix = re.search(r"\s*\(([^()]*)\)\s*(SL|ES)?$", name, re.I)
@@ -53,6 +53,14 @@ def concentrate_identity(brand, title):
         actual = canonical_library_brand(brand, "")
         stated = canonical_library_brand(label, "")
         cap_labels = {"CAP", "CAP (SL)", "CAP (ES)"}
+        # BLCK-only paired labels observed in the migrated WooCommerce feed.
+        # Do not make these short, ambiguous abbreviations global aliases.
+        paired_aliases = {("SA", "SSA/SUPA"): "SSA",
+                          ("MOL", "MB"): "MOL",
+                          ("LCLC", "LCL"): "LCL"}
+        paired = paired_aliases.get((_text(brand).upper(), _text(label).upper()))
+        if paired:
+            actual = stated = brand = paired
         same = actual == stated or (actual in cap_labels and stated in cap_labels)
         if same:
             if actual in cap_labels:
@@ -265,8 +273,12 @@ def build_concentrate_report(parents, variations, db):
     all_keys = set()
     old_blck = set()
     old_blck_by_category = defaultdict(set)
+    legacy_alias_brand_counts = Counter()
     for row in db.execute("SELECT brand,name,category,source FROM flavor_reference"):
         key = canonical_item(row["brand"],row["name"],row["category"])[2]
+        if _text(row["brand"]).upper() in {"SA","SSA/SUPA","SSA","MOL","MB","LCL","LCLC","BLCK"}:
+            if _text(row["category"]).casefold() in {"flavor","flavour"}:
+                legacy_alias_brand_counts[_text(row["brand"])] += 1
         if key:
             all_keys.add(key)
             if row["source"] == "BLCK":
@@ -287,6 +299,7 @@ def build_concentrate_report(parents, variations, db):
             "ambiguous_concentrates":len(conflicts),
             "legacy_blck_identities_not_in_parsed_feed":len(old_blck-set(incoming)),
             "legacy_missing_by_category":{k:len(v-set(incoming)) for k,v in sorted(old_blck_by_category.items()) if v-set(incoming)},
+            "existing_alias_brand_counts":dict(sorted(legacy_alias_brand_counts.items())),
             "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
             "ambiguous_sample":[display(p) for p in conflicts[:30]],
             "excluded_category_counts":dict(excluded),
