@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import datetime
+from urllib.parse import urlsplit
+from math import isfinite
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -14,6 +16,11 @@ from config.reference_category_infer import merge_category_bucket
 from db import sqlite_retry
 from scrapers.blck_variant_normalize import normalize_variant_fields
 from scrapers.safe_print import safe_print
+
+# Single public storefront origin; supplier identity remains BLCK.
+BLCK_ORIGIN = 'https://blckflavour.co.za'
+BLCK_HOSTS = {'blckflavour.co.za', 'www.blckflavour.co.za'}
+
 
 
 def _upsert_variant(db, *, product: Dict[str, Any], variant: Dict[str, Any], now: str) -> Dict[str, Any]:
@@ -44,7 +51,7 @@ def _upsert_variant(db, *, product: Dict[str, Any], variant: Dict[str, Any], now
     )
     volume = fields.get("pack_volume_ml")
     price_per_ml = (pack_price / float(volume)) if volume and float(volume) > 0 else 0.0
-    product_url = f"https://blck.co.za/products/{handle}" if handle else None
+    product_url = f"{BLCK_ORIGIN}/products/{handle}" if handle else None
 
     existing = db.execute(
         """
@@ -196,7 +203,7 @@ def _upsert_flavour_reference_from_primary_variant(
             unit = vol_match.group(2)
             volume = num * 1000 if unit == "l" else num
     price_per_ml = pack_price / volume if volume > 0 else 0.0
-    full_url = f"https://blck.co.za/products/{handle}"
+    full_url = f"{BLCK_ORIGIN}/products/{handle}"
     clean_name = title.replace(vendor, "").strip() or title
     canon_brand, clean_name, identity = canonical_item(str(vendor or ""), str(clean_name or ""), category)
 
@@ -255,16 +262,78 @@ def scrape_vc_flavors(db, limit_pages=30):
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     safe_print("[BLCK] Syncing catalog + variants...")
 
-    for page in range(1, limit_pages + 1):
-        try:
-            url = f"https://blck.co.za/products.json?limit=250&page={page}"
+    # Fetch and validate all requested pages before writing any catalogue data.
+    pages = []
+    seen_products, seen_variants = set(), set()
+    complete = False
+    errors = []
+    def report(status, canonical=None):
+        return {"status": status, "added": added, "updated": updated,
+                "variants_upserted": variants_upserted,
+                "variants_price_changed": variants_price_changed,
+                "pages_fetched": len(pages), "catalogue_complete": complete,
+                "errors": errors, "canonical": canonical or {}}
+
+    try:
+        for page in range(1, limit_pages + 1):
+            url = f"{BLCK_ORIGIN}/products.json?limit=250&page={page}"
             res = requests.get(url, headers=headers, timeout=20)
-            products_data = res.json().get("products", [])
+            res.raise_for_status()
+            if urlsplit(res.url).scheme != "https" or urlsplit(res.url).hostname not in BLCK_HOSTS:
+                raise ValueError("Catalogue redirected outside the expected storefront")
+            payload = res.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("products"), list):
+                raise ValueError("Expected a Shopify products array")
+            products_data = payload["products"]
             if not products_data:
+                if not pages:
+                    raise ValueError("Empty first catalogue page")
+                complete = True
                 break
-        except Exception as e:
-            safe_print(f"[BLCK] Fetch error on page {page}: {e}")
-            break
+            for p in products_data:
+                if not isinstance(p, dict) or not p.get("id") or not p.get("handle") or not p.get("title"):
+                    raise ValueError("Missing product identity")
+                pid = str(p["id"])
+                if pid in seen_products:
+                    raise ValueError("Duplicate product ID in catalogue pagination")
+                seen_products.add(pid)
+                variants = p.get("variants")
+                if not isinstance(variants, list) or not variants:
+                    raise ValueError("Missing product variants")
+                for v in variants:
+                    if not isinstance(v, dict) or not v.get("id") or "price" not in v or not isinstance(v.get("available"), bool):
+                        raise ValueError("Incomplete variant data")
+                    vid = str(v["id"])
+                    if vid in seen_variants:
+                        raise ValueError("Duplicate variant ID in catalogue pagination")
+                    seen_variants.add(vid)
+                    price = float(v["price"])
+                    if not isfinite(price) or price < 0:
+                        raise ValueError("Invalid variant price")
+            pages.append(products_data)
+        # An existing catalogue must share known identifiers. Reject a domain
+        # migration which appears to be a different Shopify store or ID namespace.
+        old = db.execute("""SELECT DISTINCT source_product_id,source_variant_id,handle
+            FROM blck_product_variants WHERE source='BLCK'""").fetchall()
+        if old:
+            old_products = {str(row["source_product_id"]) for row in old}
+            old_variants = {str(row["source_variant_id"]) for row in old}
+            old_handles = {}
+            for row in old:
+                if row["handle"]:
+                    old_handles.setdefault(row["handle"],set()).add(str(row["source_product_id"]))
+            if not (old_products & seen_products) or not (old_variants & seen_variants):
+                raise ValueError("No existing product/variant ID overlap; migration requires reconciliation")
+            for products_data in pages:
+                for p in products_data:
+                    if p["handle"] in old_handles and str(p["id"]) not in old_handles[p["handle"]]:
+                        raise ValueError("Known product handle has a different ID; migration requires reconciliation")
+    except Exception as exc:
+        errors.append(f"Catalogue validation failed: {exc}")
+        safe_print(f"[BLCK] {errors[-1]}")
+        return report("error")
+
+    for page, products_data in enumerate(pages,1):
 
         def write_page() -> None:
             nonlocal added, updated, variants_upserted, variants_price_changed
@@ -309,8 +378,13 @@ def scrape_vc_flavors(db, limit_pages=30):
         try:
             sqlite_retry(write_page, attempts=12, base_delay_s=0.05)
         except Exception as e:
-            safe_print(f"[BLCK] Write error on page {page}: {e}")
-            break
+            errors.append(f"Write error on page {page}: {e}")
+            safe_print(f"[BLCK] {errors[-1]}")
+            return report("partial" if page > 1 else "error")
+
+    if not complete:
+        errors.append("Page limit reached before catalogue end; full sync not verified")
+        return report("partial")
 
     canonical = {}
     try:
@@ -318,16 +392,13 @@ def scrape_vc_flavors(db, limit_pages=30):
 
         canonical = sync_canonical_bindings(db)
     except Exception as exc:
-        safe_print(f"[BLCK] Canonical binding sync failed: {exc}")
+        db.rollback()
+        errors.append(f"Canonical binding sync failed: {exc}")
+        safe_print(f"[BLCK] {errors[-1]}")
+        return report("partial")
 
     safe_print(
         f"[BLCK] Done. flavour added={added} updated={updated} "
         f"variants_upserted={variants_upserted} price_changes={variants_price_changed}"
     )
-    return {
-        "added": added,
-        "updated": updated,
-        "variants_upserted": variants_upserted,
-        "variants_price_changed": variants_price_changed,
-        "canonical": canonical,
-    }
+    return report("success", canonical)

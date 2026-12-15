@@ -828,7 +828,7 @@ def _run_single_scraper(name: str, *, actor_id: int, run_type: str, run_key: str
                 action="SCRAPER_RUN",
                 details=f"blck run_id={run_id} added={res.get('added')} updated={res.get('updated')}",
             )
-            return _ok(result)
+            return _ok(result, {"success": 200, "partial": 207, "error": 502}.get(result["status"], 502))
 
         if name in {"vc", "vc_flavours", "vc_flavors"}:
             res = run_vc_scraper(db, delay_s=0.5, commit_batch=200)

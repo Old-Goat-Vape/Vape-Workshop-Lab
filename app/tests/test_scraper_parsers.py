@@ -186,6 +186,9 @@ class TestBlckParser(unittest.TestCase):
         sample = json.loads((FIX / "blck_products_sample.json").read_text(encoding="utf-8"))
 
         class _Resp:
+            url = blck_scraper.BLCK_ORIGIN + "/products.json"
+            def raise_for_status(self):
+                pass
             def json(self):
                 return sample
 
@@ -199,7 +202,7 @@ class TestBlckParser(unittest.TestCase):
                 if "page=1" in url:
                     return _Resp()
 
-                class _Empty:
+                class _Empty(_Resp):
                     def json(self):
                         return {"products": []}
 
@@ -208,6 +211,7 @@ class TestBlckParser(unittest.TestCase):
             with mock.patch.object(blck_scraper.requests, "get", side_effect=_get):
                 result = blck_scraper.scrape_vc_flavors(db, limit_pages=2)
 
+        self.assertEqual(result["status"], "success")
         self.assertIn("added", result)
         self.assertGreater(result["added"] + result["updated"], 0)
         count = db.execute("SELECT COUNT(1) c FROM flavor_reference WHERE source='BLCK'").fetchone()["c"]
@@ -216,6 +220,44 @@ class TestBlckParser(unittest.TestCase):
             "SELECT COUNT(1) c FROM flavor_reference WHERE source='BLCK' AND COALESCE(price_per_ml,0) > 0"
         ).fetchone()["c"]
         self.assertGreater(priced, 0)
+
+
+    def test_empty_and_invalid_catalogue_do_not_write(self):
+        from scrapers import blck_scraper
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        _schema(db)
+        db.execute("INSERT INTO flavor_reference(brand,name,source,price_per_ml) VALUES('TFA','Existing','BLCK',3)")
+        db.commit()
+        for payload in ({"products":[]}, {"unexpected":[]}, {"products":[{"id":1}]}):
+            response = mock.Mock(url=blck_scraper.BLCK_ORIGIN + "/products.json")
+            response.json.return_value = payload
+            with mock.patch.object(blck_scraper.requests,"get",return_value=response):
+                result = blck_scraper.scrape_vc_flavors(db)
+            self.assertEqual(result["status"],"error")
+            self.assertEqual(db.execute("SELECT price_per_ml FROM flavor_reference").fetchone()[0],3)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],0)
+        db.close()
+
+    def test_existing_ids_must_overlap(self):
+        from scrapers import blck_scraper
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        _schema(db)
+        db.execute("""INSERT INTO blck_product_variants(source_product_id,source_variant_id,handle)
+            VALUES('old-product','old-variant','old-handle')""")
+        db.commit()
+        sample = json.loads((FIX / "blck_products_sample.json").read_text(encoding="utf-8"))
+        first = mock.Mock(url=blck_scraper.BLCK_ORIGIN + "/products.json")
+        first.json.return_value = sample
+        end = mock.Mock(url=first.url)
+        end.json.return_value = {"products":[]}
+        with mock.patch.object(blck_scraper.requests,"get",side_effect=[first,end]):
+            result = blck_scraper.scrape_vc_flavors(db,limit_pages=2)
+        self.assertEqual(result["status"],"error")
+        self.assertIn("ID overlap",result["errors"][0])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],1)
+        db.close()
 
 
 class TestVcFlavourParser(unittest.TestCase):

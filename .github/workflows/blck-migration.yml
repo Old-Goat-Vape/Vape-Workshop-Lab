@@ -1,0 +1,22 @@
+name: BLCK catalogue migration regression
+on:
+  pull_request:
+    paths:
+      - 'app/scrapers/blck_scraper.py'
+      - 'app/services/master_admin_console_service.py'
+      - 'app/tests/test_scraper_parsers.py'
+      - '.github/workflows/blck-migration.yml'
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - working-directory: app
+        run: python -m unittest -v tests.test_scraper_parsers tests.test_blck_variant_costing tests.test_scraper_run_state
