@@ -276,3 +276,72 @@ class NativeRoundTripTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT notes FROM recipe_private_notebooks WHERE recipe_id=? AND user_id=2",(recipe["id"],)).fetchone()[0],"My private note")
             self.assertEqual(db.execute("SELECT tag FROM recipe_tags WHERE recipe_id=?",(recipe["id"],)).fetchone()[0],"dessert")
         self.assertIn(b"Already imported",self.upload(data,"preview").data)
+
+
+class ELRStashTests(unittest.TestCase):
+    setUp=MemberImportTests.setUp
+    tearDown=MemberImportTests.tearDown
+    _login=MemberImportTests._login
+    upload=MemberImportTests.upload
+    token=MemberImportTests.token
+
+    @staticmethod
+    def export(rows, delimiter=";"):
+        # Reduced synthetic fixture reproduces the supplied ELR file shape,
+        # including CR-CR-LF and embedded line endings, without private notes.
+        output=io.StringIO(newline="")
+        writer=csv.writer(output,delimiter=delimiter,lineterminator="\r\r\n",quoting=csv.QUOTE_ALL)
+        writer.writerow(["Flavor","Single_Percentage","Rate","Cost","Volume","Used in recipes","Note"])
+        for name,volume,note in rows:
+            writer.writerow([name,"","","",volume,"X",note])
+        return output.getvalue().encode("utf-8")
+
+    def test_parse_actual_elr_shape(self):
+        for delimiter in (";",","):
+            data=self.export([
+                ("7 Leaves Ultimate (7 Foglie) (FA)","0.00",""),
+                ("Sample (TPA)","","Multi-line; note\r\r\nSecond line"),
+                ("Django\u00e2\u0080\u0099s Example (Flavor Jungle)","2.5",""),
+                ("No manufacturer","0",""),
+                ("Vanilla (CAP (SL))","3",""),
+                ("Invalid (FA)","-1",""),
+            ],delimiter)
+            kind,rows=imports.read_export(data)
+            self.assertEqual(kind,"stash")
+            self.assertEqual(len(rows),6)
+            self.assertEqual(rows[0]["identity"],("FA","7 Leaves Ultimate (7 Foglie)"))
+            self.assertEqual(rows[0]["quantity"],0)
+            self.assertNotIn("quantity",rows[1])
+            self.assertEqual(rows[1]["key"],imports.canonical_item("TFA","Sample")[2])
+            self.assertEqual(rows[2]["identity"],("Flavor Jungle","Django\u2019s Example"))
+            self.assertEqual(rows[2]["quantity"],2.5)
+            self.assertIn("Manufacturer suffix",rows[3]["issue"])
+            self.assertEqual(rows[4]["identity"],("CAP (SL)","Vanilla"))
+            self.assertIn("issue",rows[5])
+
+    def test_import_preview_preserves_existing_and_unknown(self):
+        self._login(1,"member1","member")
+        with base.flask_app.app_context():
+            db=get_db()
+            db.executemany("INSERT INTO flavours(id,brand,canonical_name,category,source_flavor_ref_id) VALUES(?,?,?,?,?)",[
+                (1,"Test","Vanilla","Flavor",101),(2,"Test","Cream","Flavor",102),
+                (3,"TFA","Example","Flavor",None),(4,"FA","Other","Flavor",None)])
+            db.execute("INSERT INTO user_stash_items(user_id,flavour_id,quantity_ml) VALUES(1,1,9)")
+            db.commit()
+        data=self.export([("Vanilla (Test)","0",""),("Cream (Test)","",""),
+                          ("Example (TPA)","0.00",""),("Other (FA)","2.5",""),("No suffix","0","")])
+        preview=self.upload(data,"preview")
+        self.assertIn(b"2 ready to import",preview.data)
+        self.assertIn(b"1 will import with unknown quantities",preview.data)
+        self.assertIn(b"Saved quantity kept",preview.data)
+        self.assertIn(b"notes are not imported",preview.data)
+        self.assertEqual(self.upload(data,"apply",self.token(preview)).status_code,302)
+        with base.flask_app.app_context():
+            self.assertEqual([tuple(row) for row in get_db().execute("SELECT flavour_id,quantity_ml FROM user_stash_items ORDER BY flavour_id")],[(1,9),(2,None),(3,0),(4,2.5)])
+        self.assertIn(b"0 ready to import",self.upload(data,"preview").data)
+
+    def test_blank_physical_lines_do_not_consume_record_limit(self):
+        from unittest.mock import patch
+        data=self.export([("One (FA)","0",""),("Two (FA)","0",""),("Three (FA)","0","")])
+        with patch.object(imports,"MAX_ROWS",3):
+            self.assertEqual(len(imports.read_export(data)[1]),3)

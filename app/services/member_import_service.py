@@ -24,6 +24,7 @@ VC_HEADER = (
     "released", "image", "profile",
 )
 STASH_HEADER = {"brand", "flavour", "quantity_ml"}
+ELR_STASH_HEADER = ("flavor", "single_percentage", "rate", "cost", "volume", "used in recipes", "note")
 SD_STASH_HEADER = {"manufacturer", "flavor", "on hand (ml)", "cost/bottle", "cost/ml", "location"}
 PROFILE_MAP = {name.lower(): name for name in recipe_story_service.PROFILES} | {
     "fruity": "Fruit", "nutty": "Nut", "spicy": "Spice", "cooling": "Menthol",
@@ -118,6 +119,24 @@ def _stash_item(brand, name, raw, *, allow_missing_amount=False):
         except ValueError as error:
             row["issue"] = str(error)
     return row
+
+
+def _elr_stash_item(values, header):
+    # ELR combines the flavour and manufacturer, with the latter in the
+    # final parentheses. Earlier parentheses are part of the flavour name.
+    title=values[header.index("flavor")].strip()
+    # Repair the exact UTF-8-as-Latin-1 apostrophe sequence seen in ELR
+    # exports. Do not transcode all text or guess at unfamiliar corruption.
+    title=title.replace("\u00e2\u0080\u0099","\u2019").replace("\u00e2\u0080\u0098","\u2018")
+    result={"format":"elr_stash"}
+    match=re.fullmatch(r"(.+?)\s*\(([^()]+(?:\([^()]+\)[^()]*)?)\)\s*",title)
+    if not match or not match[1].strip() or not match[2].strip():
+        return {**result,"name":title or "Unnamed flavour","issue":"Manufacturer suffix needed; use brand, flavour, quantity_ml CSV for this record."}
+    name,brand=match[1].strip(),match[2].strip()
+    # DIY blends and uncertain names are still subject to the ordinary
+    # catalogue matching and admin review flow, not automatically created.
+    result.update(_stash_item(brand,name,values[header.index("volume")],allow_missing_amount=True))
+    return result
 
 
 def _native_number(raw, label, *, minimum=0, maximum=None, optional=False):
@@ -262,6 +281,10 @@ def read_export(data):
             body_delimiter = ";" if re.match(r'\s*"?[0-9]+"?\s*;', rest) else delimiter
             kind = "recipes"
             read_row = _vc_recipe
+        elif len(header)==len(ELR_STASH_HEADER) and set(header)==set(ELR_STASH_HEADER):
+            body_delimiter=delimiter
+            kind="stash"
+            read_row=lambda values: _elr_stash_item(values,header)
         elif len(header) == 3 and set(header) == STASH_HEADER:
             body_delimiter = delimiter
             kind = "stash"
@@ -274,14 +297,17 @@ def read_export(data):
                 allow_missing_amount=True,
             )
         else:
-            raise ValueError("Use a TVW or VC recipe export, an SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
+            raise ValueError("Use a TVW or VC recipe export, an ELR or SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
 
         entries = []
-        for number, values in enumerate(csv.reader(io.StringIO(rest, newline=""), delimiter=body_delimiter, strict=True), 1):
-            if number > MAX_ROWS:
-                raise ValueError(f"Split the export into files of at most {MAX_ROWS:,} records.")
+        number=0
+        for values in csv.reader(io.StringIO(rest, newline=""), delimiter=body_delimiter, strict=True):
+            # ELR uses CR-CR-LF, which produces extra blank CSV records.
             if not values or not any(value.strip() for value in values):
                 continue
+            number+=1
+            if number > MAX_ROWS:
+                raise ValueError(f"Split the export into files of at most {MAX_ROWS:,} records.")
             try:
                 if len(values) != len(header):
                     raise ValueError("The row has the wrong number of columns.")
