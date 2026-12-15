@@ -225,6 +225,9 @@
                       <div class="text-info small">{{ latest.get('progress').get('stage') }}{% if latest.get('progress').get('page') %} · page {{ latest.get('progress').get('page') }}/{{ latest.get('progress').get('pages') }}{% endif %}</div>
                     {% endif %}
                     {% if latest.get('status') == 'partial' %}<div class="text-warning small">{{ latest.get('message') or 'Partial refresh; not a full success.' }}</div>{% endif %}
+                    {% if latest.get('validation') %}
+                      <details class="small"><summary>Feed validation details</summary><pre style="white-space:pre-wrap;">{{ latest.get('validation')|tojson(indent=2) }}</pre></details>
+                    {% endif %}
                     {% if latest.get('error_message') %}
                       <div class="text-danger" style="font-size:0.75rem;">{{ latest.get('error_message') }}</div>
                     {% endif %}
@@ -818,6 +821,12 @@ function pollBlckRun(runId) {
       box.className=run.status==='started'?'mt-3 small text-info':run.status==='partial'?'mt-3 small text-warning':run.status==='success'?'mt-3 small text-success':'mt-3 small text-danger';
       box.textContent=`BLCK #${runId}: ${run.status} · ${p.stage||run.message||run.error_message||''}${p.page?' · page '+p.page+'/'+p.pages:''} · updated ${run.updated||0}`;
       if(run.status==='started') pollBlckRun(runId);
+      else if(run.validation && Object.keys(run.validation).length) {
+        const details=document.createElement('pre');
+        details.style.whiteSpace='pre-wrap';
+        details.textContent=JSON.stringify(run.validation,null,2);
+        box.appendChild(details);
+      }
     } catch(e) {
       box.textContent='Could not read run progress; reload Scraper Health before retrying.';
     }

@@ -464,6 +464,10 @@ def scraper_health_report() -> Dict[str, Any]:
                 "progress": (latest or {}).get("summary",{}).get("progress"),
                 "message": (latest or {}).get("summary",{}).get("message"),
                 "scope": (latest or {}).get("summary",{}).get("scope"),
+                "validation": {k:(latest or {}).get("summary",{}).get(k) for k in (
+                    "parent_records","variation_records","concentrates_parsed","concentrates_rejected",
+                    "orphan_variation_count","orphan_variation_sample","rejection_counts","rejected_sample",
+                    "retirement_deferred_due_to_rejections") if k in (latest or {}).get("summary",{})},
             }
             if latest
             else None,
@@ -853,6 +857,10 @@ def _start_blck_background(*, actor_id: int) -> Tuple[Dict[str, Any], int]:
             try:
                 result=scrape_vc_flavors(job_db,limit_pages=30,time_budget_s=900,progress=progress)
                 result={"scraper":"blck",**result}
+                app.logger.warning("BLCK run %s %s: %s; validation=%s",run_id,result.get("status"),
+                    result.get("message"),json.dumps({k:result[k] for k in (
+                        "parent_records","variation_records","concentrates_parsed","concentrates_rejected",
+                        "orphan_variation_count","orphan_variation_sample","rejection_counts","rejected_sample") if k in result}))
                 _finish_scraper_run(run_id=run_id,status=result["status"],summary=result)
                 _log_admin_action(actor_id=actor_id,action="SCRAPER_RUN",
                                   details=f"blck background run_id={run_id} status={result['status']}")

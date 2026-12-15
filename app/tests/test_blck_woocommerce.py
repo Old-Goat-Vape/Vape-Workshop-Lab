@@ -400,3 +400,68 @@ class TestWooLiveEntry(unittest.TestCase):
         self.assertEqual(invalid["status"],"error")
         self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_variant_price_history").fetchone()[0],n)
         db.close()
+
+
+class TestIsolatedFeedValidation(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        from tests.test_blck_variant_costing import _schema
+        self.db=sqlite3.connect(":memory:")
+        self.db.row_factory=sqlite3.Row
+        _schema(self.db)
+        self.db.executescript("""
+        CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml,price_raw,unit_size_ml,url,last_scraped);
+        INSERT INTO flavor_reference VALUES(1,'TFA','Brown Sugar','Flavor','BLCK',1,3,30,10,'old','old');
+        INSERT INTO blck_product_variants(source_product_id,source_variant_id,product_title,vendor,product_type,pack_price,price_per_ml,available)
+        VALUES('legacy','old-flavour','Brown Sugar Concentrate','TFA','concentrate',30,3,1);
+        """)
+        self.sample=json.loads((Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json").read_text())
+
+    def tearDown(self):
+        self.db.close()
+
+    def feed(self,good=100,bad=1):
+        import copy
+        parents=[self.sample["parent"]]
+        variations=self.sample["variants"]
+        # Distinct valid simple candidates; only the original Brown Sugar
+        # has a verified existing reference. No candidate may be created.
+        for i in range(good-1+bad):
+            p=copy.deepcopy(self.sample["parent"])
+            p.update(id=100000+i,type="simple",variations=[],attributes=[],
+                     name=f"Unique {i} Concentrate 10ml",prices=self.sample["variants"][0]["prices"],
+                     is_in_stock=True,is_purchasable=True,is_on_backorder=False)
+            if i>=good-1:
+                p["brands"]=[]
+            parents.append(p)
+        return {"parents":parents,"variations":variations}
+
+    def test_small_rejection_quarantined_without_retirement(self):
+        from scrapers.blck_scraper import scrape_vc_flavors
+        result=scrape_vc_flavors(self.db,feed=self.feed())
+        self.assertEqual(result["status"],"partial",result)
+        self.assertEqual(result["concentrates_rejected"],1)
+        self.assertEqual(result["updated"],1)
+        self.assertTrue(result["retirement_deferred_due_to_rejections"])
+        self.assertEqual(result["rejection_counts"],{"Missing or ambiguous manufacturer":1})
+        self.assertEqual(self.db.execute("SELECT available FROM blck_product_variants WHERE source_variant_id='old-flavour'").fetchone()[0],1)
+
+    def test_excess_rejections_fail_without_writes_and_report_reason(self):
+        from scrapers.blck_scraper import scrape_vc_flavors
+        result=scrape_vc_flavors(self.db,feed=self.feed(good=1,bad=1))
+        self.assertEqual(result["status"],"error",result)
+        self.assertEqual(result["concentrates_rejected"],1)
+        self.assertEqual(result["rejected_sample"][0]["product_id"],100000)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],1)
+
+    def test_orphan_still_fails_closed(self):
+        import copy
+        from scrapers.blck_scraper import scrape_vc_flavors
+        feed=self.feed(good=100,bad=0)
+        orphan=copy.deepcopy(feed["variations"][0])
+        orphan.update(id=999999,parent=999998)
+        feed["variations"]=[*feed["variations"],orphan]
+        result=scrape_vc_flavors(self.db,feed=feed)
+        self.assertEqual(result["status"],"error",result)
+        self.assertEqual(result["orphan_variation_sample"],[999999])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],1)
