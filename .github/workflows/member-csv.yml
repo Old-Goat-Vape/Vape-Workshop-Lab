@@ -1,0 +1,25 @@
+name: Member CSV import export regression
+on:
+  pull_request:
+    paths:
+      - 'app/services/member_import_service.py'
+      - 'app/services/member_csv_export_service.py'
+      - 'app/tests/test_member_import.py'
+      - 'app/tests/test_member_csv_export.py'
+      - 'app/templates/tvw_member_import.html'
+      - 'app/templates/partials/tvw_member_import_preview.html'
+      - '.github/workflows/member-csv.yml'
+permissions:
+  contents: read
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - working-directory: app
+        run: python -m unittest -v tests.test_member_import tests.test_member_csv_export

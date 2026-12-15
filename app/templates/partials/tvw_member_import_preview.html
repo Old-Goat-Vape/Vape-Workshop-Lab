@@ -7,9 +7,16 @@
   <h2 class="h4">Import preview</h2>
   <p>{{ ready }} ready to import{% if needs_amount %} · {{ needs_amount }} will import with unknown quantities{% endif %} · {{ skipped }} to skip</p>
   {% if kind == 'recipes' %}
-    <p>VC exports do not include batch settings. Review the PG/VG ratio and nicotine settings before mixing.</p>
+    {% if rows|selectattr('format','defined')|list %}
+      <p>TVW recipes restore their exported versions and mix settings as private works in progress. Existing recipes are not overwritten; photos and activity history are not included in CSV exports.</p>
+    {% else %}
+      <p>VC exports do not include batch settings. Review the PG/VG ratio and nicotine settings before mixing.</p>
+    {% endif %}
   {% elif lab_linked %}
     <p>New stash items will be added to the shared Lab holdings.</p>
+  {% endif %}
+  {% if kind == 'stash' and rows|selectattr('format','defined')|list %}
+    <p>ELR stash import transfers flavour identities and volumes in ml. Cost, single-flavour percentage, rating, usage flags and notes are not imported. Blank volumes stay unknown; explicit zero volumes stay zero.</p>
   {% endif %}
   {% if needs_amount %}
     <p>Enter quantities now or leave them blank and fill them in later in My Stash. What Can I Make? only counts measured stock.</p>

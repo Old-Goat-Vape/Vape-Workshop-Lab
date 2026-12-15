@@ -14,6 +14,7 @@ from config.catalogue_product_policy import recipe_product_allowed
 from db import get_db
 from models import recipes_repo
 from services import flavour_request_service, recipe_story_service
+from services.member_csv_export_service import RECIPE_COLUMNS
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_ROWS = 2000
@@ -23,6 +24,7 @@ VC_HEADER = (
     "released", "image", "profile",
 )
 STASH_HEADER = {"brand", "flavour", "quantity_ml"}
+ELR_STASH_HEADER = ("flavor", "single_percentage", "rate", "cost", "volume", "used in recipes", "note")
 SD_STASH_HEADER = {"manufacturer", "flavor", "on hand (ml)", "cost/bottle", "cost/ml", "location"}
 PROFILE_MAP = {name.lower(): name for name in recipe_story_service.PROFILES} | {
     "fruity": "Fruit", "nutty": "Nut", "spicy": "Spice", "cooling": "Menthol",
@@ -119,6 +121,149 @@ def _stash_item(brand, name, raw, *, allow_missing_amount=False):
     return row
 
 
+def _elr_stash_item(values, header):
+    # ELR combines the flavour and manufacturer, with the latter in the
+    # final parentheses. Earlier parentheses are part of the flavour name.
+    title=values[header.index("flavor")].strip()
+    # Repair the exact UTF-8-as-Latin-1 apostrophe sequence seen in ELR
+    # exports. Do not transcode all text or guess at unfamiliar corruption.
+    title=title.replace("\u00e2\u0080\u0099","\u2019").replace("\u00e2\u0080\u0098","\u2018")
+    result={"format":"elr_stash"}
+    match=re.fullmatch(r"(.+?)\s*\(([^()]+(?:\([^()]+\)[^()]*)?)\)\s*",title)
+    if not match or not match[1].strip() or not match[2].strip():
+        return {**result,"name":title or "Unnamed flavour","issue":"Manufacturer suffix needed; use brand, flavour, quantity_ml CSV for this record."}
+    name,brand=match[1].strip(),match[2].strip()
+    # DIY blends and uncertain names are still subject to the ordinary
+    # catalogue matching and admin review flow, not automatically created.
+    result.update(_stash_item(brand,name,values[header.index("volume")],allow_missing_amount=True))
+    return result
+
+
+def _native_number(raw, label, *, minimum=0, maximum=None, optional=False):
+    if not raw.strip() and optional:
+        return None
+    try:
+        value=float(raw)
+    except ValueError:
+        raise ValueError(f"Invalid {label}.") from None
+    if not math.isfinite(value) or value < minimum or (maximum is not None and value > maximum):
+        raise ValueError(f"Invalid {label}.")
+    return value
+
+
+def _native_list(raw, label):
+    try:
+        values=json.loads(raw or "[]")
+    except ValueError:
+        raise ValueError(f"Invalid {label}.") from None
+    if not isinstance(values,list) or not all(isinstance(x,str) for x in values):
+        raise ValueError(f"Invalid {label}.")
+    return list(dict.fromkeys(values))
+
+
+def _native_text(value):
+    # Reverse the exporter's spreadsheet formula guard, not general apostrophes.
+    if value.startswith("'"):
+        original=value[1:]
+        if original.startswith(("\t","\r","\n")) or original.lstrip().startswith(("=","+","-","@")):
+            return original
+    return value
+
+
+def _native_recipes(rest, delimiter):
+    groups={}
+    for number, values in enumerate(csv.reader(io.StringIO(rest,newline=""),delimiter=delimiter,strict=True),1):
+        if number > MAX_ROWS:
+            raise ValueError(f"Split the export at recipe boundaries into files of at most {MAX_ROWS:,} records.")
+        if not values or not any(v.strip() for v in values):
+            continue
+        # Reject structurally incomplete files rather than restore partial recipes.
+        if len(values)!=len(RECIPE_COLUMNS):
+            raise ValueError(f"Record {number} has the wrong number of columns.")
+        row=dict(zip(RECIPE_COLUMNS,map(_native_text,values)))
+        rid=row["recipe_id"]
+        if not re.fullmatch(r"[1-9][0-9]{0,17}",rid):
+            raise ValueError(f"Record {number} has an invalid recipe ID.")
+        groups.setdefault(rid,[]).append(row)
+    entries=[]
+    for rid, rows in groups.items():
+        first=rows[0]
+        entry={"name":first["recipe_name"],"source_id":rid,"format":"tvw","original_code":first["recipe_code"]}
+        try:
+            if not entry["name"].strip():
+                raise ValueError("Recipe name is blank.")
+            common=("recipe_name","recipe_code","visibility","status","tags_json","private_notes","recipe_updated_at")
+            if any(any(row[k]!=first[k] for k in common) for row in rows):
+                raise ValueError("Recipe metadata differs between rows.")
+            entry["tags"]=_native_list(first["tags_json"],"recipe tags")
+            entry["private_notes"]=first["private_notes"]
+            versions={}
+            for row in rows:
+                vid=row["version_id"]
+                if not vid:
+                    if len(rows)!=1 or any(row[k] for k in RECIPE_COLUMNS[6:17]+RECIPE_COLUMNS[23:]):
+                        raise ValueError("Invalid empty recipe draft.")
+                    continue
+                if not re.fullmatch(r"[1-9][0-9]{0,17}",vid):
+                    raise ValueError("Invalid version ID.")
+                versions.setdefault(vid,[]).append(row)
+            parsed=[]
+            for vid, items in versions.items():
+                v=items[0]
+                if any(any(row[k]!=v[k] for k in RECIPE_COLUMNS[5:23]) for row in items):
+                    raise ValueError("Version metadata differs between ingredients.")
+                if not v["version"].strip() or v["is_current"] not in {"0","1"}:
+                    raise ValueError("Missing version number or active-version flag.")
+                ratio=v["target_vg_pg"]
+                if ratio:
+                    m=re.fullmatch(r"(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)",ratio)
+                    if not m or not math.isclose(float(m[1])+float(m[2]),100,abs_tol=.01):
+                        raise ValueError("Invalid PG/VG ratio.")
+                steep=_native_number(v["steep_days"],"steep days",maximum=365,optional=True)
+                if steep is not None and not steep.is_integer():
+                    raise ValueError("Invalid steep days.")
+                profiles=_native_list(v["profiles_json"],"profiles")
+                if any(x not in recipe_story_service.PROFILES for x in profiles):
+                    raise ValueError("Unknown flavour profile.")
+                ingredients=[]
+                for item in items:
+                    fields=RECIPE_COLUMNS[23:]
+                    if not any(item[k] for k in fields):
+                        if len(items)!=1:
+                            raise ValueError("Empty ingredient row in a populated version.")
+                        continue
+                    position=item["ingredient_position"]
+                    if not position.isdigit() or int(position)<1 or not item["ingredient_brand"].strip() or not item["ingredient_name"].strip():
+                        raise ValueError("Ingredient position, brand or name is missing.")
+                    ingredients.append((int(position),item["ingredient_brand"],item["ingredient_name"],_percent(item["ingredient_percent"])))
+                ingredients.sort()
+                if [i[0] for i in ingredients]!=list(range(1,len(ingredients)+1)):
+                    raise ValueError("Missing or duplicate ingredient positions.")
+                total=math.fsum(i[3] for i in ingredients)
+                declared=_native_number(v["total_flavour_percent"],"total flavour percentage",maximum=100,optional=True)
+                if total>=100 or (declared is not None and not math.isclose(total,declared,abs_tol=.011)):
+                    raise ValueError("Ingredient percentages and version total disagree.")
+                carrier=v["default_nicotine_carrier"] or None
+                if carrier not in (None,"PG","VG","50/50"):
+                    raise ValueError("Unknown nicotine carrier.")
+                parsed.append({"version":v["version"],"current":v["is_current"]=="1",
+                    "ingredients":[i[1:] for i in ingredients],"total":total,
+                    "ratio":ratio or None,"batch":_native_number(v["default_batch_ml"],"batch size",optional=True),
+                    "nic":_native_number(v["default_nic_mg_ml"],"nicotine setting",optional=True),
+                    "nic_base":_native_number(v["default_nic_base_mg_ml"],"nicotine base setting",optional=True),
+                    "carrier":carrier,"notes":v["recipe_notes"],"short_description":v["short_description"],
+                    "description":v["description"],"profiles":profiles,"steep_days":int(steep) if steep is not None else None})
+            if parsed and sum(v["current"] for v in parsed)!=1:
+                raise ValueError("Exactly one version must be marked current.")
+            entry["versions"]=parsed
+        except ValueError as error:
+            entry["issue"]=str(error)
+        entries.append(entry)
+    if not entries:
+        raise ValueError("This file contains no records.")
+    return "recipes", entries
+
+
 def read_export(data):
     if not data or len(data) > MAX_BYTES:
         raise ValueError("Choose a CSV file up to 4 MB.")
@@ -129,11 +274,17 @@ def read_export(data):
         first, _, rest = raw.partition("\n")
         delimiter = ";" if first.count(";") > first.count(",") else ","
         header = tuple(cell.strip().lower() for cell in next(csv.reader([first], delimiter=delimiter, strict=True)))
+        if header == RECIPE_COLUMNS:
+            return _native_recipes(rest, delimiter)
         if header == VC_HEADER:
             # VC downloads have a comma-delimited header and semicolon-delimited records.
             body_delimiter = ";" if re.match(r'\s*"?[0-9]+"?\s*;', rest) else delimiter
             kind = "recipes"
             read_row = _vc_recipe
+        elif len(header)==len(ELR_STASH_HEADER) and set(header)==set(ELR_STASH_HEADER):
+            body_delimiter=delimiter
+            kind="stash"
+            read_row=lambda values: _elr_stash_item(values,header)
         elif len(header) == 3 and set(header) == STASH_HEADER:
             body_delimiter = delimiter
             kind = "stash"
@@ -146,14 +297,17 @@ def read_export(data):
                 allow_missing_amount=True,
             )
         else:
-            raise ValueError("Use a VC recipe export, an SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
+            raise ValueError("Use a TVW or VC recipe export, an ELR or SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
 
         entries = []
-        for number, values in enumerate(csv.reader(io.StringIO(rest, newline=""), delimiter=body_delimiter, strict=True), 1):
-            if number > MAX_ROWS:
-                raise ValueError(f"Split the export into files of at most {MAX_ROWS:,} records.")
+        number=0
+        for values in csv.reader(io.StringIO(rest, newline=""), delimiter=body_delimiter, strict=True):
+            # ELR uses CR-CR-LF, which produces extra blank CSV records.
             if not values or not any(value.strip() for value in values):
                 continue
+            number+=1
+            if number > MAX_ROWS:
+                raise ValueError(f"Split the export into files of at most {MAX_ROWS:,} records.")
             try:
                 if len(values) != len(header):
                     raise ValueError("The row has the wrong number of columns.")
@@ -254,7 +408,8 @@ def preview(kind, entries, *, user_id, lab_linked):
     reviewed_keys, reviewed_matches = _reviewed_matches(db, use_references=kind == "recipes" or lab_linked)
     if kind == "recipes":
         references = reviewed_matches | _reference_index(db)
-        existing = {row[0] for row in db.execute("SELECT recipe_code FROM recipes WHERE recipe_code LIKE ?", (f"member-vc-{user_id}-%",))}
+        existing = {row[0] for row in db.execute("SELECT recipe_code FROM recipes WHERE created_by=?", (user_id,))}
+        owned = {str(row["id"]): (row["name"],row["recipe_code"] or "") for row in db.execute("SELECT id,name,recipe_code FROM recipes WHERE created_by=? AND COALESCE(active,1)=1",(user_id,))}
         duplicates = Counter(entry.get("source_id") for entry in entries)
     else:
         catalogue, existing, existing_keys = _stash_index(db, user_id, lab_linked)
@@ -266,6 +421,33 @@ def preview(kind, entries, *, user_id, lab_linked):
         if "issue" not in result:
             if kind == "recipes":
                 source_id = entry["source_id"]
+                if entry.get("format")=="tvw":
+                    code=f"member-tvw-{user_id}-{source_id}"
+                    if code in existing or owned.get(source_id)==(entry["name"],entry["original_code"]):
+                        result["issue"]="Already imported or already in your library"
+                    else:
+                        missing=[]
+                        candidates=[]
+                        versions=[]
+                        for v in entry["versions"]:
+                            items=[]
+                            for brand,name,amount in v["ingredients"]:
+                                reference=references.get(canonical_item(brand,name)[2])
+                                if reference is None:
+                                    missing.append(f"{brand} · {name}")
+                                    candidate=_request_candidate(brand,name,reviewed_keys)
+                                    if candidate:
+                                        candidates.append(candidate)
+                                else:
+                                    items.append((reference,amount))
+                            versions.append({**v,"items":items})
+                        if missing:
+                            result["issue"]="Catalogue match needed for "+", ".join(dict.fromkeys(missing))
+                            result["review_flavours"]=candidates
+                        else:
+                            result.update(code=code,versions=versions)
+                    results.append(result)
+                    continue
                 code = f"member-vc-{user_id}-{source_id}"
                 items = {}
                 missing = []
@@ -335,6 +517,26 @@ def apply(kind, rows, *, user_id, lab_linked):
                 recipe_id=recipe_id, visibility="private", status="WIP",
                 slug=f"{slug}-{recipe_id}", library_type="personal",
             )
+            if row.get("format")=="tvw":
+                for v in row["versions"]:
+                    version_id=recipes_repo.insert_recipe_version(
+                        recipe_id=recipe_id,version_number=v["version"],target_vg_pg_ratio=v["ratio"],
+                        total_flavor_percent=v["total"],notes=v["notes"],default_batch_ml=v["batch"],
+                        default_nic_mg_ml=v["nic"],default_nic_base_mg_ml=v["nic_base"],
+                        default_nicotine_carrier=v["carrier"])
+                    recipe_story_service.save(version_id=version_id,recipe_id=recipe_id,user_id=user_id,values={
+                        "short_description":v["short_description"],"description":v["description"],
+                        "profiles":v["profiles"],"steep_days":v["steep_days"] if v["steep_days"] is not None else "",
+                        "private_notes":row["private_notes"]})
+                    recipes_repo.insert_recipe_items(version_id=version_id,items=v["items"])
+                    if v["current"]:
+                        recipes_repo.set_current_version(recipe_id=recipe_id,version_id=version_id)
+                if not row["versions"] and row["private_notes"]:
+                    db.execute("INSERT INTO recipe_private_notebooks(recipe_id,user_id,notes) VALUES(?,?,?)",(recipe_id,user_id,row["private_notes"]))
+                for tag in row["tags"]:
+                    db.execute("INSERT INTO recipe_tags(recipe_id,tag) VALUES(?,?)",(recipe_id,tag))
+                count+=1
+                continue
             version_id = recipes_repo.insert_recipe_version(
                 recipe_id=recipe_id, version_number="1.0", target_vg_pg_ratio="70/30",
                 total_flavor_percent=row["total"], notes=row["notes"], default_nic_mg_ml=0,
