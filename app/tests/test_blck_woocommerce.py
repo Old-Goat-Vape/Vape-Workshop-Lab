@@ -162,3 +162,21 @@ class TestSimpleWooPack(unittest.TestCase):
         self.product["name"]="Lychee 50ml Concentrate SC (RF)"
         with self.assertRaises(ValueError):
             normalize_concentrate(self.product,[])
+
+
+class TestMigrationDiagnostics(unittest.TestCase):
+    def test_brand_conflicts_and_missing_categories(self):
+        import sqlite3
+        from scrapers.blck_woocommerce import build_concentrate_report
+        db=sqlite3.connect(":memory:")
+        db.row_factory=sqlite3.Row
+        db.execute("CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml)")
+        db.execute("INSERT INTO flavor_reference VALUES(1,'TFA','Old Flavour','Flavor','BLCK',1,3)")
+        fixture=Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json"
+        sample=json.loads(fixture.read_text())
+        sample["parent"]["brands"]=[{"name":"Unrelated"}]
+        result=build_concentrate_report([sample["parent"]],sample["variants"],db)
+        self.assertEqual(result["rejected"][0]["structured_brands"],["Unrelated"])
+        self.assertEqual(result["rejected"][0]["title_suffix"],"TFA")
+        self.assertEqual(result["legacy_missing_by_category"],{"Flavor":1})
+        db.close()

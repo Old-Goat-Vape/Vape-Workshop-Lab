@@ -13,11 +13,23 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",required=True)
     p.add_argument("--full",action="store_true",help="Include every rejected product")
+    source=p.add_mutually_exclusive_group()
+    source.add_argument("--save-feed",type=Path,help="Save public product data locally; refuse overwrite")
+    source.add_argument("--load-feed",type=Path,help="Reuse previously saved public product data; no network")
     args=p.parse_args()
     uri=Path(args.db).resolve(strict=True).as_uri()+"?mode=ro"
-    with requests.Session() as session:
-        parents=fetch_collection(session)
-        variations=fetch_collection(session,variations=True)
+    if args.load_feed:
+        feed=json.loads(args.load_feed.read_text(encoding="utf-8"))
+        parents,variations=feed["parents"],feed["variations"]
+    else:
+        with requests.Session() as session:
+            parents=fetch_collection(session)
+            variations=fetch_collection(session,variations=True)
+        if args.save_feed:
+            from datetime import datetime,timezone
+            with args.save_feed.open("x",encoding="utf-8") as dest:
+                json.dump({"captured_at":datetime.now(timezone.utc).isoformat(),
+                           "parents":parents,"variations":variations},dest,ensure_ascii=False)
     with sqlite3.connect(uri,uri=True,timeout=30) as db:
         db.row_factory=sqlite3.Row
         db.execute("PRAGMA query_only=ON")
@@ -27,7 +39,13 @@ def main():
         rejected = report.pop("rejected")
         report["rejection_counts"] = dict(Counter(x["reason"] for x in rejected))
         report["rejected_sample"] = rejected[:5]
-        report["potential_new_sample"] = report["potential_new_sample"][:8]
+        conflicts = Counter((tuple(x["structured_brands"]),x["title_suffix"])
+                            for x in rejected if x["reason"]=="Manufacturer suffix conflicts with structured brand")
+        report["manufacturer_conflict_groups"] = [
+            {"structured_brands":list(brands),"title_suffix":suffix,"count":count}
+            for (brands,suffix),count in sorted(conflicts.items(),key=lambda item:(-item[1],item[0]))
+        ]
+        report["potential_new_sample"] = report["potential_new_sample"][:20]
         report["ambiguous_sample"] = report["ambiguous_sample"][:5]
     print(json.dumps(report,indent=2,default=str))
     return 0

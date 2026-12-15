@@ -256,17 +256,22 @@ def build_concentrate_report(parents, variations, db):
         try:
             parsed.append(normalize_concentrate(p,groups[p["id"]]))
         except (ValueError,TypeError,KeyError) as exc:
-            rejected.append({"product_id":p["id"],"name":p.get("name"),"reason":str(exc)})
+            rejected.append({"product_id":p["id"],"name":p.get("name"),"reason":str(exc),
+                             "structured_brands":sorted({_text(b.get("name")) for b in p.get("brands",[])}),
+                             "title_suffix":(re.search(r"\(([^()]*)\)\s*(?:SL|ES)?[\s*^]*$",_text(p.get("name")),re.I).group(1)
+                                             if re.search(r"\(([^()]*)\)\s*(?:SL|ES)?[\s*^]*$",_text(p.get("name")),re.I) else "")})
     incoming = Counter(p["identity"] for p in parsed)
     old = reference_identity_index(db)
     all_keys = set()
     old_blck = set()
+    old_blck_by_category = defaultdict(set)
     for row in db.execute("SELECT brand,name,category,source FROM flavor_reference"):
         key = canonical_item(row["brand"],row["name"],row["category"])[2]
         if key:
             all_keys.add(key)
             if row["source"] == "BLCK":
                 old_blck.add(key)
+                old_blck_by_category[str(row["category"] or "(unspecified)")].add(key)
     matches = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] in old]
     candidates = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] not in all_keys
                   and p["identity"] not in old]
@@ -281,6 +286,7 @@ def build_concentrate_report(parents, variations, db):
             "matched_existing":len(matches),"potential_new_flavours":len(candidates),
             "ambiguous_concentrates":len(conflicts),
             "legacy_blck_identities_not_in_parsed_feed":len(old_blck-set(incoming)),
+            "legacy_missing_by_category":{k:len(v-set(incoming)) for k,v in sorted(old_blck_by_category.items()) if v-set(incoming)},
             "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
             "ambiguous_sample":[display(p) for p in conflicts[:30]],
             "excluded_category_counts":dict(excluded),
