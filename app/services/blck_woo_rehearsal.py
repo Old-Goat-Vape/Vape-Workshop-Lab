@@ -90,22 +90,51 @@ def retire_stale_concentrate_offers(db,plan):
     return retired
 
 
-def rehearse(db,feed,*,retire_stale=False):
+class FeedValidationError(ValueError):
+    def __init__(self, message, diagnostics):
+        self.diagnostics=diagnostics
+        super().__init__(message)
+
+
+def feed_diagnostics(report):
+    """Small JSON-safe summary; no internal DB contents or Decimal write plan."""
+    reasons=Counter(row["reason"] for row in report["rejected"])
+    return {"parent_records":report["parent_records"],"variation_records":report["variation_records"],
+            "concentrates_parsed":report["concentrates_parsed"],
+            "concentrates_rejected":report["concentrates_rejected"],
+            "orphan_variation_count":report["orphan_variation_count"],
+            "orphan_variation_sample":report["orphan_variation_sample"],
+            "rejection_counts":dict(reasons),"rejected_sample":report["rejected"][:20]}
+
+
+def rehearse(db,feed,*,retire_stale=False,allow_isolated_rejections=False):
     # Resolve identities against the same locked snapshot that will be written.
     db.execute("BEGIN IMMEDIATE")
     try:
         report=build_concentrate_report(feed["parents"],feed["variations"],db,include_plan=True)
-        if report["concentrates_rejected"] or report["orphan_variation_count"] or not report["concentrates_parsed"]:
-            raise ValueError("Incomplete or invalid concentrate feed")
+        diagnostics=feed_diagnostics(report)
+        rejected=report["concentrates_rejected"]
+        parsed=report["concentrates_parsed"]
+        # A small number of product-specific errors may be isolated. A structural
+        # failure, broad normalization failure or empty concentrate feed is fatal.
+        isolated=allow_isolated_rejections and rejected <= 10 and rejected*100 <= parsed+rejected
+        if report["orphan_variation_count"] or not parsed or (rejected and not isolated):
+            raise FeedValidationError(
+                f"Feed validation failed: {parsed} parsed, {rejected} rejected, "
+                f"{report['orphan_variation_count']} orphan variations; no writes. "
+                f"Reasons: {diagnostics['rejection_counts']}",diagnostics)
         plan=report.pop("write_plan")
         if not plan:
-            raise ValueError("No verified existing matches; no writes")
+            raise FeedValidationError("No verified existing matches; no writes",diagnostics)
         result=write_matched_concentrates(db,plan)
-        if retire_stale:
+        if retire_stale and not rejected:
             result["stale_concentrate_offers_retired"]=retire_stale_concentrate_offers(db,plan)
+        else:
+            result["stale_concentrate_offers_retired"]=0
+        result["retirement_deferred_due_to_rejections"]=bool(retire_stale and rejected)
         db.commit()
     except Exception:
         db.rollback()
         raise
     return {"matched":len(plan),"quarantined_conflicts":report["ambiguous_concentrates"],
-            "quarantined_candidates":report["potential_new_flavours"],**result}
+            "quarantined_candidates":report["potential_new_flavours"],**diagnostics,**result}

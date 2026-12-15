@@ -447,7 +447,7 @@ def scrape_vc_flavors(db, limit_pages=30, *, session=None, feed=None, time_budge
     """
     from time import monotonic
     from scrapers.blck_woocommerce import fetch_collection
-    from services.blck_woo_rehearsal import rehearse
+    from services.blck_woo_rehearsal import rehearse, FeedValidationError
     db.row_factory = sqlite3.Row
     stage='download_parents'
     try:
@@ -466,14 +466,18 @@ def scrape_vc_flavors(db, limit_pages=30, *, session=None, feed=None, time_budge
         stage='apply_matched_concentrates'
         if progress:
             progress({'stage':stage,'parent_records':len(feed['parents']),'variation_records':len(feed['variations'])})
-        report = rehearse(db,feed,retire_stale=True)
+        report = rehearse(db,feed,retire_stale=True,allow_isolated_rejections=True)
     except Exception as exc:
+        diagnostics=exc.diagnostics if isinstance(exc,FeedValidationError) else {}
         return {"status":"error","platform":"woocommerce","added":0,"updated":0,
-                "errors":1,"fatal_stage":stage,"message":str(exc),"error_message":str(exc)}
+                "errors":1,"fatal_stage":stage,"message":str(exc),"error_message":str(exc),
+                "fetched":diagnostics.get("concentrates_parsed",0),**diagnostics}
     return {"status":"partial","platform":"woocommerce","added":0,
             "updated":report.get("references_updated",0),
-            "skipped":report["quarantined_conflicts"]+report["quarantined_candidates"],
-            "fetched":report["matched"]+report["quarantined_conflicts"]+report["quarantined_candidates"],
+            "skipped":report["quarantined_conflicts"]+report["quarantined_candidates"]+report["concentrates_rejected"],
+            "fetched":report["concentrates_parsed"],
             "errors":0,**report,
-            "message":"Matched concentrate offers refreshed. Unresolved identities and new candidates quarantined. Other categories and canonical base/nicotine prices remain historical and were not refreshed.",
+            "message":("Matched concentrate offers refreshed. "
+                + (f"{report['concentrates_rejected']} rejected products quarantined; stale-offer retirement deferred. " if report["concentrates_rejected"] else "")
+                + "Unresolved identities and new candidates quarantined. Other categories and canonical base/nicotine prices remain historical and were not refreshed."),
             "scope":"concentrates_only","canonical_costing_refreshed":False}
