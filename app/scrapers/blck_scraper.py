@@ -248,7 +248,7 @@ def _upsert_flavour_reference_from_primary_variant(
         added.append(clean_name)
 
 
-def scrape_vc_flavors(db, limit_pages=30):
+def scrape_vc_flavors(db, limit_pages=30, *, fetch=None):
     db.row_factory = sqlite3.Row
 
     added = 0
@@ -263,7 +263,9 @@ def scrape_vc_flavors(db, limit_pages=30):
     safe_print("[BLCK] Syncing catalog + variants...")
 
     # Fetch and validate all requested pages before writing any catalogue data.
+    fetch = fetch or requests.get
     pages = []
+    identity_comparison = {}
     seen_products, seen_variants = set(), set()
     complete = False
     errors = []
@@ -272,12 +274,13 @@ def scrape_vc_flavors(db, limit_pages=30):
                 "variants_upserted": variants_upserted,
                 "variants_price_changed": variants_price_changed,
                 "pages_fetched": len(pages), "catalogue_complete": complete,
-                "errors": errors, "canonical": canonical or {}}
+                "errors": errors, "canonical": canonical or {},
+                "identity_comparison": identity_comparison}
 
     try:
         for page in range(1, limit_pages + 1):
             url = f"{BLCK_ORIGIN}/products.json?limit=250&page={page}"
-            res = requests.get(url, headers=headers, timeout=20)
+            res = fetch(url, headers=headers, timeout=20)
             res.raise_for_status()
             if urlsplit(res.url).scheme != "https" or urlsplit(res.url).hostname not in BLCK_HOSTS:
                 raise ValueError("Catalogue redirected outside the expected storefront")
@@ -313,21 +316,57 @@ def scrape_vc_flavors(db, limit_pages=30):
             pages.append(products_data)
         # An existing catalogue must share known identifiers. Reject a domain
         # migration which appears to be a different Shopify store or ID namespace.
-        old = db.execute("""SELECT DISTINCT source_product_id,source_variant_id,handle
+        old = db.execute("""SELECT DISTINCT source_product_id,source_variant_id,handle,
+            variant_title, option1, option2, option3, available
             FROM blck_product_variants WHERE source='BLCK'""").fetchall()
+        old_products = {str(row["source_product_id"]) for row in old}
+        old_variants = {str(row["source_variant_id"]) for row in old}
+        identity_comparison.update({
+            "existing_products": len(old_products),
+            "incoming_products": len(seen_products),
+            "matched_products": len(old_products & seen_products),
+            "new_products": len(seen_products - old_products),
+            "missing_products": len(old_products - seen_products),
+            "existing_variants": len(old_variants),
+            "incoming_variants": len(seen_variants),
+            "matched_variants": len(old_variants & seen_variants),
+            "new_variants": len(seen_variants - old_variants),
+            "missing_variants": len(old_variants - seen_variants),
+            "previously_available_missing_variants": sum(
+                int(row["available"] or 0) == 1 and str(row["source_variant_id"]) not in seen_variants for row in old),
+            "missing_variant_id_sample": sorted(old_variants - seen_variants)[:20],
+        })
         if old:
-            old_products = {str(row["source_product_id"]) for row in old}
-            old_variants = {str(row["source_variant_id"]) for row in old}
             old_handles = {}
             for row in old:
                 if row["handle"]:
                     old_handles.setdefault(row["handle"],set()).add(str(row["source_product_id"]))
             if not (old_products & seen_products) or not (old_variants & seen_variants):
                 raise ValueError("No existing product/variant ID overlap; migration requires reconciliation")
+            old_by_variant = {str(row["source_variant_id"]): row for row in old}
+            def signature(row):
+                return tuple(" ".join(str(row.get(k) or "").casefold().split())
+                             for k in ("variant_title", "option1", "option2", "option3"))
+            old_signatures = {}
+            for row in old:
+                sig = signature(dict(row))
+                if any(sig):
+                    old_signatures.setdefault((str(row["source_product_id"]), sig), set()).add(str(row["source_variant_id"]))
             for products_data in pages:
                 for p in products_data:
                     if p["handle"] in old_handles and str(p["id"]) not in old_handles[p["handle"]]:
                         raise ValueError("Known product handle has a different ID; migration requires reconciliation")
+                    for v in p["variants"]:
+                        vid = str(v["id"])
+                        previous = old_by_variant.get(vid)
+                        if previous is not None and str(previous["source_product_id"]) != str(p["id"]):
+                            raise ValueError("Known variant ID moved to a different product")
+                        sig = signature({"variant_title":v.get("title"), **v})
+                        known = old_signatures.get((str(p["id"]), sig), set())
+                        if known and vid not in known:
+                            raise ValueError("Known product option has a different variant ID; migration requires reconciliation")
+        if not complete:
+            raise ValueError("Page limit reached before catalogue end; no catalogue writes performed")
     except Exception as exc:
         errors.append(f"Catalogue validation failed: {exc}")
         safe_print(f"[BLCK] {errors[-1]}")
@@ -381,10 +420,6 @@ def scrape_vc_flavors(db, limit_pages=30):
             errors.append(f"Write error on page {page}: {e}")
             safe_print(f"[BLCK] {errors[-1]}")
             return report("partial" if page > 1 else "error")
-
-    if not complete:
-        errors.append("Page limit reached before catalogue end; full sync not verified")
-        return report("partial")
 
     canonical = {}
     try:

@@ -260,6 +260,44 @@ class TestBlckParser(unittest.TestCase):
         db.close()
 
 
+    def test_sandbox_preserves_source_and_repeat_import(self):
+        from scripts.blck_migration_probe import dry_run
+        from scrapers import blck_scraper
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        _schema(db)
+        db.execute("CREATE TABLE protected_recipe(id INTEGER PRIMARY KEY, flavour_id INTEGER REFERENCES flavor_reference(id))")
+        db.execute("INSERT INTO flavor_reference(id,brand,name,source) VALUES(1,'TFA','Existing','BLCK')")
+        db.execute("INSERT INTO protected_recipe VALUES(1,1)")
+        db.commit()
+        sample = json.loads((FIX / "blck_products_sample.json").read_text(encoding="utf-8"))
+        def get(url, **kwargs):
+            response = mock.Mock(url=url)
+            response.json.return_value = sample if "page=1" in url else {"products":[]}
+            return response
+        result = dry_run(db,fetch=get,limit_pages=2)
+        self.assertTrue(result["sandbox_checks_passed"],result)
+        self.assertEqual(result["repeat_comparison"]["flavour_ids_added"],0)
+        self.assertEqual(result["repeat_comparison"]["price_history_rows_added"],0)
+        self.assertEqual(result["before_after"]["protected_tables_changed"],[])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],0)
+        db.close()
+
+    def test_page_cap_never_writes(self):
+        from scrapers import blck_scraper
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        _schema(db)
+        sample = json.loads((FIX / "blck_products_sample.json").read_text(encoding="utf-8"))
+        response = mock.Mock(url=blck_scraper.BLCK_ORIGIN+"/products.json")
+        response.json.return_value = sample
+        result = blck_scraper.scrape_vc_flavors(db,limit_pages=1,fetch=lambda *a,**k:response)
+        self.assertEqual(result["status"],"error")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],0)
+        db.close()
+
+
 class TestVcFlavourParser(unittest.TestCase):
     def test_parse_row_list_and_missing_price_fields(self):
         from scrapers.vc_flavours_scraper import parse_vc_flavour_row
@@ -325,7 +363,7 @@ class TestLiveScraperSmoke(unittest.TestCase):
         db = sqlite3.connect(path)
         db.row_factory = sqlite3.Row
         _schema(db)
-        result = scrape_vc_flavors(db, limit_pages=1)
+        result = scrape_vc_flavors(db, limit_pages=30)
         self.assertGreater(result["added"] + result["updated"], 0)
 
     def test_clyrolinx_live_one_page(self):

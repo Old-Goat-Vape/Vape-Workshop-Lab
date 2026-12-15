@@ -5,6 +5,7 @@ on:
       - 'app/scrapers/blck_scraper.py'
       - 'app/services/master_admin_console_service.py'
       - 'app/tests/test_scraper_parsers.py'
+      - 'app/scripts/blck_migration_probe.py'
       - 'app/tests/fixtures/scrapers/blck_products_sample.json'
       - '.github/workflows/blck-migration.yml'
 permissions:
