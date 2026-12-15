@@ -230,6 +230,20 @@ def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, 
     raise ValueError("Catalogue page cap reached")
 
 
+def audit_identity_key(key):
+    """Only the two verified FA spelling pairs; never globally remove spaces."""
+    import json
+    if not key:
+        return key
+    parts = json.loads(key)
+    if parts[:2] == ["Flavor","fa"]:
+        aliases = {"black currant":"blackcurrant","passion fruit":"passionfruit"}
+        if parts[2] in aliases:
+            parts[2] = aliases[parts[2]]
+            return json.dumps(parts,separators=(",",":"))
+    return key
+
+
 def build_concentrate_report(parents, variations, db):
     """Assess the public feed against local identities, not Shopify IDs.
 
@@ -268,12 +282,16 @@ def build_concentrate_report(parents, variations, db):
                              "structured_brands":sorted({_text(b.get("name")) for b in p.get("brands",[])}),
                              "title_suffix":(re.search(r"\(([^()]*)\)\s*(?:SL|ES)?[\s*^]*$",_text(p.get("name")),re.I).group(1)
                                              if re.search(r"\(([^()]*)\)\s*(?:SL|ES)?[\s*^]*$",_text(p.get("name")),re.I) else "")})
-    incoming = Counter(p["identity"] for p in parsed)
+    incoming = Counter(audit_identity_key(p["identity"]) for p in parsed)
     old = reference_identity_index(db)
+    indexed_targets = defaultdict(set)
+    for key, ref in old.items():
+        indexed_targets[audit_identity_key(key)].add(ref)
     all_keys = set()
     old_blck = set()
     old_blck_by_category = defaultdict(set)
     legacy_alias_brand_counts = Counter()
+    legacy_brand_examples = defaultdict(list)
     legacy_aliases = {"SA":"SSA", "SSA/SUPA":"SSA", "LCLC":"LCL", "MB":"MOL"}
     alias_rows = defaultdict(list)
     active_rows = defaultdict(list)
@@ -285,16 +303,18 @@ def build_concentrate_report(parents, variations, db):
         if row["source"] == "BLCK" and row_brand in legacy_aliases:
             alias_key = canonical_item(legacy_aliases[row_brand],row["name"],row["category"])[2]
             if alias_key:
-                alias_rows[alias_key].append(display_row)
+                alias_rows[audit_identity_key(alias_key)].append(display_row)
+            if len(legacy_brand_examples[row_brand]) < 6:
+                legacy_brand_examples[row_brand].append({**display_row,"category":row["category"]})
         canon_brand, _, canon_key = canonical_item(row["brand"],row["name"],row["category"])
         if canon_key and display_row["active"]:
-            active_rows[canon_key].append(display_row)
+            active_rows[audit_identity_key(canon_key)].append(display_row)
         if _text(row["category"]).casefold() in {"flavor","flavour"}:
             same_brand_rows[canon_brand].append(display_row)
         # Include legacy labels in suggestions even if their source is not BLCK.
         if row_brand in legacy_aliases:
             same_brand_rows[legacy_aliases[row_brand]].append(display_row)
-        key = canonical_item(row["brand"],row["name"],row["category"])[2]
+        key = audit_identity_key(canonical_item(row["brand"],row["name"],row["category"])[2])
         if _text(row["brand"]).upper() in {"SA","SSA/SUPA","SSA","MOL","MB","LCL","LCLC","BLCK"}:
             if _text(row["category"]).casefold() in {"flavor","flavour"}:
                 legacy_alias_brand_counts[_text(row["brand"])] += 1
@@ -315,7 +335,7 @@ def build_concentrate_report(parents, variations, db):
              AND COALESCE(is_hidden,0)=0 AND COALESCE(is_invalid,0)=0
              AND LOWER(COALESCE(moderation_status,'active'))='active'"""):
             ref = row["source_flavor_ref_id"]
-            key = canonical_item(row["brand"],row["canonical_name"],row["category"])[2]
+            key = audit_identity_key(canonical_item(row["brand"],row["canonical_name"],row["category"])[2])
             if key and ref:
                 catalogue_targets[key].add((row["id"],ref))
                 visible_links[ref].add(row["id"])
@@ -325,11 +345,10 @@ def build_concentrate_report(parents, variations, db):
     conflict_details = []
     matched_target_ids = set()
     for product in parsed:
-        key = product["identity"]
+        key = audit_identity_key(product["identity"])
         legacy = alias_rows.get(key, [])
         targets = {r["id"] for r in active_rows.get(key, [])}
-        if key in old:
-            targets.add(old[key])
+        targets.update(indexed_targets.get(key,set()))
         targets.update(r["id"] for r in legacy if r["active"])
         # Never silently choose one of two competing records, or revive an
         # inactive alias. Existing merge redirects are honored by the index.
@@ -362,7 +381,7 @@ def build_concentrate_report(parents, variations, db):
                                      "legacy_references":legacy})
         elif targets:
             matched_target_ids.update(targets)
-            if key in old:
+            if key in indexed_targets:
                 matches.append(product)
             else:
                 # This is a proposed reuse of a legacy ID, not a DB rename.
@@ -389,7 +408,7 @@ def build_concentrate_report(parents, variations, db):
                                                      for score,r in scored[:3]]})
     # Count missing old identities by actual reference ID coverage; an alias
     # match covers the original legacy key without renaming it.
-    covered_legacy_keys = {canonical_item(r["brand"],r["name"],r["category"])[2]
+    covered_legacy_keys = {audit_identity_key(canonical_item(r["brand"],r["name"],r["category"])[2])
                            for r in db.execute("SELECT id,brand,name,category FROM flavor_reference WHERE source='BLCK'")
                            if r["id"] in matched_target_ids}
     covered_legacy_keys.update(incoming)
@@ -410,6 +429,7 @@ def build_concentrate_report(parents, variations, db):
             "legacy_blck_identities_not_in_parsed_feed":len(old_blck-covered_legacy_keys),
             "legacy_missing_by_category":{k:len(v-covered_legacy_keys) for k,v in sorted(old_blck_by_category.items()) if v-covered_legacy_keys},
             "existing_alias_brand_counts":dict(sorted(legacy_alias_brand_counts.items())),
+            "legacy_brand_examples":dict(legacy_brand_examples),
             "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
             "ambiguous_sample":[display(p) for p in conflicts[:30]],
             "excluded_category_counts":dict(excluded),

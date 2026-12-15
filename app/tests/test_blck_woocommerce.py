@@ -273,3 +273,38 @@ class TestVisibleCatalogueResolution(unittest.TestCase):
     def test_other_visible_link_still_conflicts(self):
         self.db.execute("INSERT INTO flavours VALUES(11,'TFA','Another Name','Flavor',2,NULL,0,0,'active')")
         self.assertEqual(self.report()["ambiguous_concentrates"],1)
+
+
+class TestVerifiedFASpellingResolution(unittest.TestCase):
+    def test_only_verified_fa_pairs(self):
+        from scrapers.blck_woocommerce import audit_identity_key
+        from config.catalogue_identity import canonical_item
+        def key(brand,name):
+            return audit_identity_key(canonical_item(brand,name,"Flavor")[2])
+        self.assertEqual(key("FA","Black Currant"),key("FA","Blackcurrant"))
+        self.assertEqual(key("FA","Passion Fruit"),key("FA","Passionfruit"))
+        self.assertNotEqual(key("CAP","Passion Fruit"),key("CAP","Passionfruit"))
+        self.assertNotEqual(key("FA","Black Currant V2"),key("FA","Blackcurrant"))
+
+    def test_visible_fa_reference_selected_over_unlinked_spelling(self):
+        import sqlite3
+        from scrapers.blck_woocommerce import build_concentrate_report
+        db=sqlite3.connect(":memory:")
+        db.row_factory=sqlite3.Row
+        db.execute("CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml)")
+        db.execute("CREATE TABLE flavours(id INTEGER PRIMARY KEY,brand,canonical_name,category,source_flavor_ref_id,merged_into_flavour_id,is_hidden,is_invalid,moderation_status)")
+        db.executemany("INSERT INTO flavor_reference VALUES(?,?,?,?,?,?,?)",[
+            (565,"FA","Black Currant","Flavor","BLCK",1,3),
+            (18070,"FA","Blackcurrant Concentrate ()","Flavor","BLCK",1,3),
+            (20872,"Flavour Art","Blackcurrant","Flavor","VC Recipe Import",1,0)])
+        db.execute("INSERT INTO flavours VALUES(499,'FA','Black Currant','Flavor',565,NULL,0,0,'active')")
+        sample=json.loads((Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json").read_text())
+        sample["parent"]["brands"]=[{"name":"FA"}]
+        sample["parent"]["name"]="Blackcurrant Concentrate (FA)"
+        for row in sample["variants"]:
+            row["name"]=sample["parent"]["name"]
+        result=build_concentrate_report([sample["parent"]],sample["variants"],db)
+        self.assertEqual(result["ambiguous_concentrates"],0)
+        self.assertEqual(result["catalogue_resolution_details"][0]["reference_id"],565)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],3)
+        db.close()
