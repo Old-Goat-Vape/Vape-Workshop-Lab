@@ -821,6 +821,10 @@ def _run_single_scraper(name: str, *, actor_id: int, run_type: str, run_key: str
             return _ok(result)
 
         if name == "blck":
+            # Concentrate-only migration is intentionally manual until the
+            # remaining supplier categories/costing are validated.
+            if run_type != "manual":
+                return _ok({"status":"skipped","scraper":"blck","message":"WooCommerce concentrate migration: manual runs only until remaining costing categories are verified."})
             res = scrape_vc_flavors(db, limit_pages=30)
             result = {"status": "success", "scraper": "blck", **res}
             _log_admin_action(
@@ -828,7 +832,7 @@ def _run_single_scraper(name: str, *, actor_id: int, run_type: str, run_key: str
                 action="SCRAPER_RUN",
                 details=f"blck run_id={run_id} added={res.get('added')} updated={res.get('updated')}",
             )
-            return _ok(result)
+            return _ok(result, {"success": 200, "partial": 207, "error": 502}.get(result["status"], 502))
 
         if name in {"vc", "vc_flavours", "vc_flavors"}:
             res = run_vc_scraper(db, delay_s=0.5, commit_batch=200)

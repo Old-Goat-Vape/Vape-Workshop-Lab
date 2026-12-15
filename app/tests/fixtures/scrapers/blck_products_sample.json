@@ -7,9 +7,12 @@
       "handle": "aio-dispo-additive",
       "variants": [
         {
-          "price": "39.00"
+          "price": "39.00",
+          "id": 20000,
+          "available": true
         }
-      ]
+      ],
+      "id": 10000
     },
     {
       "title": "Null Salt/MTL Longfill - Tobacco Reserve",
@@ -18,9 +21,12 @@
       "handle": "null-salt-mtl-longfill-tobacco-reserve",
       "variants": [
         {
-          "price": "250.00"
+          "price": "250.00",
+          "id": 20100,
+          "available": true
         }
-      ]
+      ],
+      "id": 10001
     },
     {
       "title": "Null Salt/MTL Longfill - Milktart Milkshake",
@@ -29,9 +35,12 @@
       "handle": "null-salt-mtl-longfill-milktart-milkshake",
       "variants": [
         {
-          "price": "250.00"
+          "price": "250.00",
+          "id": 20200,
+          "available": true
         }
-      ]
+      ],
+      "id": 10002
     }
   ]
 }

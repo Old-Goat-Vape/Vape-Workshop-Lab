@@ -1,0 +1,113 @@
+{
+  "parent": {
+    "id": 4472,
+    "name": "Brown Sugar Concentrate (TFA)",
+    "type": "variable",
+    "slug": "brown-sugar-concentrate-tfa",
+    "sku": "BLCK-PARENT-acai-flavor-tfa",
+    "permalink": "https://blckflavour.co.za/product/brown-sugar-concentrate-tfa/",
+    "brands": [
+      {
+        "id": 86,
+        "name": "TFA",
+        "slug": "tfa"
+      }
+    ],
+    "categories": [
+      {
+        "id": 273,
+        "slug": "concentrate"
+      },
+      {
+        "id": 269,
+        "slug": "latest-diy"
+      },
+      {
+        "id": 53,
+        "slug": "flavour-concentrate"
+      }
+    ],
+    "variations": [
+      {
+        "id": 5956,
+        "attributes": [
+          {
+            "name": "Title",
+            "value": "10ml"
+          }
+        ]
+      },
+      {
+        "id": 5957,
+        "attributes": [
+          {
+            "name": "Title",
+            "value": "50ml"
+          }
+        ]
+      },
+      {
+        "id": 5958,
+        "attributes": [
+          {
+            "name": "Title",
+            "value": "100ml"
+          }
+        ]
+      }
+    ]
+  },
+  "variants": [
+    {
+      "id": 5958,
+      "parent": 4472,
+      "name": "Brown Sugar Concentrate (TFA)",
+      "type": "variation",
+      "variation": "Title: 100ml",
+      "sku": "2387",
+      "permalink": "https://blckflavour.co.za/product/brown-sugar-concentrate-tfa/?attribute_title=100ml",
+      "prices": {
+        "price": "31900",
+        "currency_code": "ZAR",
+        "currency_minor_unit": 2
+      },
+      "is_in_stock": true,
+      "is_purchasable": true,
+      "is_on_backorder": false
+    },
+    {
+      "id": 5957,
+      "parent": 4472,
+      "name": "Brown Sugar Concentrate (TFA)",
+      "type": "variation",
+      "variation": "Title: 50ml",
+      "sku": "1659 &#8211; AJ240",
+      "permalink": "https://blckflavour.co.za/product/brown-sugar-concentrate-tfa/?attribute_title=50ml",
+      "prices": {
+        "price": "16900",
+        "currency_code": "ZAR",
+        "currency_minor_unit": 2
+      },
+      "is_in_stock": true,
+      "is_purchasable": true,
+      "is_on_backorder": false
+    },
+    {
+      "id": 5956,
+      "parent": 4472,
+      "name": "Brown Sugar Concentrate (TFA)",
+      "type": "variation",
+      "variation": "Title: 10ml",
+      "sku": "0156 &#8211; AA2",
+      "permalink": "https://blckflavour.co.za/product/brown-sugar-concentrate-tfa/?attribute_title=10ml",
+      "prices": {
+        "price": "3900",
+        "currency_code": "ZAR",
+        "currency_minor_unit": 2
+      },
+      "is_in_stock": true,
+      "is_purchasable": true,
+      "is_on_backorder": false
+    }
+  ]
+}
