@@ -251,7 +251,7 @@ def audit_identity_key(key):
     return key
 
 
-def build_concentrate_report(parents, variations, db):
+def build_concentrate_report(parents, variations, db, *, include_plan=False):
     """Assess the public feed against local identities, not Shopify IDs.
 
     Invalid, conflicting and non-concentrate records are not written or guessed.
@@ -374,6 +374,7 @@ def build_concentrate_report(parents, variations, db):
     raw_reference_conflicts = 0
     conflict_details = []
     matched_target_ids = set()
+    write_plan = []
     for product in parsed:
         key = audit_identity_key(product["identity"])
         legacy = alias_rows.get(key, [])
@@ -411,6 +412,8 @@ def build_concentrate_report(parents, variations, db):
                                      "legacy_references":legacy})
         elif targets:
             matched_target_ids.update(targets)
+            if include_plan:
+                write_plan.append({**product, 'reference_id':next(iter(targets))})
             if not any(r["id"] in targets for r in legacy):
                 matches.append(product)
             else:
@@ -463,4 +466,5 @@ def build_concentrate_report(parents, variations, db):
             "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
             "ambiguous_sample":[display(p) for p in conflicts[:30]],
             "excluded_category_counts":dict(excluded),
+            **({"write_plan":write_plan} if include_plan else {}),
             "note":"Read-only diagnosis; missing supplier records are not deletions, and candidate additions need review."}

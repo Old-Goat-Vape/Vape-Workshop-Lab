@@ -5,6 +5,8 @@ on:
       - 'app/scrapers/blck_scraper.py'
       - 'app/scrapers/blck_woocommerce.py'
       - 'app/scripts/blck_woocommerce_probe.py'
+      - 'app/scripts/blck_woo_rehearsal.py'
+      - 'app/services/blck_woo_rehearsal.py'
       - 'app/tests/test_blck_woocommerce.py'
       - 'app/tests/fixtures/scrapers/blck_woocommerce_brown_sugar.json'
       - 'app/services/master_admin_console_service.py'

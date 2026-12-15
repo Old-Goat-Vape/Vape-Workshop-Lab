@@ -336,3 +336,32 @@ class TestLegacyRetailerSuffixes(TestLegacyAliasAudit):
         self.assertEqual(key("MOL","Dark Blackberrry"),key("MOL","Dark Blackberry"))
         self.assertEqual(key("WF","Sour Ball Candy Concentrate SC"),key("WF","Sour Ball Candy SC"))
         self.assertNotEqual(key("WF","Sour Ball Candy SC"),key("WF","Sour Ball Candy"))
+
+
+class TestWooRehearsal(unittest.TestCase):
+    def test_matched_writer_repeat_and_preservation(self):
+        import sqlite3
+        from services.blck_woo_rehearsal import rehearse
+        db=sqlite3.connect(":memory:")
+        db.row_factory=sqlite3.Row
+        db.executescript("""
+        CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml,price_raw,unit_size_ml,url,last_scraped);
+        INSERT INTO flavor_reference VALUES(1,'TFA','Brown Sugar','Flavor','BLCK',1,3,30,10,'old','old');
+        CREATE TABLE blck_product_variants(source,source_product_id,source_variant_id,product_title,variant_title,vendor,product_type,option1,sku,available,pack_volume_ml,pack_price,price_per_ml,product_url,last_scraped,updated_at,UNIQUE(source,source_variant_id));
+        CREATE TABLE blck_variant_price_history(source,source_variant_id,pack_price,price_per_ml,available,recorded_at);
+        INSERT INTO blck_product_variants(source,source_product_id,source_variant_id,pack_price,available) VALUES('BLCK','legacy','old',1,1);
+        CREATE TABLE recipe_items(ingredient_id);
+        INSERT INTO recipe_items VALUES(1);
+        """)
+        sample=json.loads((Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json").read_text())
+        feed={"parents":[sample["parent"]],"variations":sample["variants"]}
+        first=rehearse(db,feed)
+        second=rehearse(db,feed)
+        self.assertEqual(first["matched"],1)
+        self.assertEqual(first["variants_upserted"],len(sample["variants"]))
+        self.assertEqual(second.get("history_added",0),0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],1)
+        self.assertEqual(db.execute("SELECT name FROM flavor_reference").fetchone()[0],"Brown Sugar")
+        self.assertEqual(db.execute("SELECT ingredient_id FROM recipe_items").fetchone()[0],1)
+        self.assertEqual(db.execute("SELECT available FROM blck_product_variants WHERE source_variant_id='old'").fetchone()[0],1)
+        db.close()
