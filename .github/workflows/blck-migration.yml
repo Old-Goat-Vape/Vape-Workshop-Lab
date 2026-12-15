@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'app/scrapers/blck_scraper.py'
+      - 'app/scrapers/blck_woocommerce.py'
+      - 'app/tests/test_blck_woocommerce.py'
+      - 'app/tests/fixtures/scrapers/blck_woocommerce_brown_sugar.json'
       - 'app/services/master_admin_console_service.py'
       - 'app/tests/test_scraper_parsers.py'
       - 'app/scripts/blck_migration_probe.py'
@@ -21,4 +24,4 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - working-directory: app
-        run: python -m unittest -v tests.test_scraper_parsers tests.test_blck_variant_costing tests.test_scraper_run_state
+        run: python -m unittest -v tests.test_scraper_parsers tests.test_blck_variant_costing tests.test_scraper_run_state tests.test_blck_woocommerce

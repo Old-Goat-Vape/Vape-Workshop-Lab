@@ -11,3 +11,7 @@ Run from an isolated checkout of this branch with the existing application Pytho
     python app/scripts/blck_migration_probe.py --db /var/lib/tvw/tvw_calculator.db
 
 The source is opened read-only and copied into RAM using SQLite backup; the scraper runs twice using identical responses, and checks existing flavour/variant identities, new duplicate canonical identity groups, changes to other tables, repeat price history, foreign key violations and quick_check. The report does not dump user data. Review missing IDs and pricing before release; supplier absence is not a deletion signal. A catalogue that hits the pagination cap fails without writes. No live network test was completed in CI.
+
+## Superseding finding: WooCommerce, not Shopify
+
+Server response to Shopify endpoint: HTTP 404 with WordPress API link. User-supplied public WooCommerce parent and variation responses (December 15, 2026) show parent 4472 and three variants 5956–5958. New read-only adapter parses explicit concentrate category, manufacturer, pack size, ZAR minor units, and stock flags; namespace IDs as woo:<id>. Parent SKU incorrectly refers to Acai, so SKU is not identity evidence. Fixture is a reduced transcription of these public samples; no user data. The Shopify writer/rehearsal on this branch is obsolete for the new storefront and must not be deployed. Bulk variation pagination, other categories, migration mapping, legacy price history linkage, database writer, stale pricing and canonical costing still require design and validation. No production data has changed.
