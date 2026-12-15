@@ -50,3 +50,54 @@ class TestBlckWooCommerce(unittest.TestCase):
         self.sample["variants"][0]["variation"]="Title: 10ml"
         with self.assertRaises(ValueError):
             self.parse()
+
+
+class TestBulkWooCommerce(unittest.TestCase):
+    def test_full_pagination(self):
+        from unittest.mock import Mock
+        from scrapers.blck_woocommerce import fetch_collection, STORE_API
+        responses=[]
+        for i,ids in enumerate(([1,2],[3])):
+            response=Mock(url=STORE_API)
+            response.headers={"Content-Type":"application/json","X-WP-Total":"3","X-WP-TotalPages":"2"}
+            response.json.return_value=[{"id":ident,"type":"variation"} for ident in ids]
+            responses.append(response)
+        session=Mock()
+        session.get.side_effect=responses
+        rows=fetch_collection(session,variations=True,per_page=2,delay_s=0)
+        self.assertEqual([p["id"] for p in rows],[1,2,3])
+        self.assertEqual(session.get.call_args.kwargs["params"]["page"],2)
+        self.assertEqual(session.get.call_args.kwargs["params"]["type"],"variation")
+
+    def test_duplicate_and_changed_totals_fail_closed(self):
+        from unittest.mock import Mock
+        from scrapers.blck_woocommerce import fetch_collection, STORE_API
+        for changed in (False,True):
+            responses=[]
+            for page,ident in enumerate((1,1)):
+                response=Mock(url=STORE_API)
+                response.headers={"Content-Type":"application/json","X-WP-Total":str(3 if page and changed else 2),"X-WP-TotalPages":str(3 if page and changed else 2)}
+                response.json.return_value=[{"id":ident,"type":"simple"}]
+                responses.append(response)
+            session=Mock()
+            session.get.side_effect=responses
+            with self.assertRaises(ValueError):
+                fetch_collection(session,per_page=1,delay_s=0)
+
+    def test_read_only_identity_comparison(self):
+        import sqlite3
+        from scrapers.blck_woocommerce import build_concentrate_report
+        db=sqlite3.connect(":memory:")
+        db.row_factory=sqlite3.Row
+        db.execute("CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml)")
+        db.execute("INSERT INTO flavor_reference VALUES(1,'TFA','Brown Sugar','Flavor','BLCK',1,3)")
+        db.commit()
+        db.execute("PRAGMA query_only=ON")
+        fixture=Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json"
+        sample=json.loads(fixture.read_text())
+        result=build_concentrate_report([sample["parent"]],sample["variants"],db)
+        self.assertEqual(result["matched_existing"],1)
+        self.assertEqual(result["potential_new_flavours"],0)
+        self.assertEqual(result["concentrates_rejected"],0)
+        self.assertEqual(db.execute("SELECT price_per_ml FROM flavor_reference").fetchone()[0],3)
+        db.close()

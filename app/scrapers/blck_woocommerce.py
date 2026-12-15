@@ -120,3 +120,121 @@ def normalize_concentrate(parent, variants):
     return {"source":"BLCK","platform":"woocommerce","source_product_id":f"woo:{pid}",
             "brand":brand,"name":name,"identity":identity,"product_url":product_url,
             "parent_sku":_text(parent.get("sku")),"variants":sorted(packs,key=lambda v:v["pack_volume_ml"])}
+
+
+def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, delay_s=1.0):
+    """Fetch complete collection with stable ordering, bounded pagination and no writes."""
+    from time import sleep
+    from math import ceil
+    if not 1 <= per_page <= 100 or max_pages < 1:
+        raise ValueError("Invalid pagination configuration")
+    seen = set()
+    records = []
+    expected = None
+    previous_id = 0
+    for page in range(1,max_pages+1):
+        params = {"per_page":per_page,"page":page,"orderby":"id","order":"asc"}
+        if variations:
+            params["type"] = "variation"
+        if page > 1:
+            sleep(max(0,delay_s))
+        response = session.get(STORE_API,params=params,timeout=45,
+            headers={"User-Agent":"TheVapeWorkshop-Catalogue/1.0 (+https://thevapeworkshop.com/)"})
+        response.raise_for_status()
+        target = urlsplit(response.url)
+        if target.scheme != "https" or target.hostname not in {"blckflavour.co.za","www.blckflavour.co.za"}:
+            raise ValueError("Unexpected catalogue redirect")
+        if "application/json" not in response.headers.get("Content-Type","").lower():
+            raise ValueError("Catalogue returned non-JSON content")
+        total = int(response.headers["X-WP-Total"])
+        pages = int(response.headers["X-WP-TotalPages"])
+        if total <= 0 or pages != ceil(total/per_page) or pages > max_pages:
+            raise ValueError("Unexpected catalogue size or pagination cap")
+        if expected is None:
+            expected = (total,pages)
+        elif expected != (total,pages):
+            raise ValueError("Catalogue counts changed during retrieval")
+        batch = response.json()
+        if not isinstance(batch,list) or len(batch) != min(per_page,total-(page-1)*per_page):
+            raise ValueError("Incomplete catalogue page")
+        for row in batch:
+            if not isinstance(row,dict):
+                raise ValueError("Invalid catalogue row")
+            ident = _id(row.get("id"))
+            if ident in seen or ident <= previous_id:
+                raise ValueError("Duplicate ID or unstable catalogue ordering")
+            if variations != (row.get("type") == "variation"):
+                raise ValueError("Unexpected product type in collection")
+            seen.add(ident)
+            previous_id = ident
+            records.append(row)
+        if page == pages:
+            if len(records) != total:
+                raise ValueError("Catalogue record count mismatch")
+            return records
+    raise ValueError("Catalogue page cap reached")
+
+
+def build_concentrate_report(parents, variations, db):
+    """Assess the public feed against local identities, not Shopify IDs.
+
+    Invalid, conflicting and non-concentrate records are not written or guessed.
+    This is a diagnostic, not an import authorization.
+    """
+    from collections import Counter, defaultdict
+    from config.catalogue_identity import reference_identity_index
+    parent_ids = {_id(p.get("id")) for p in parents}
+    if len(parent_ids) != len(parents):
+        raise ValueError("Duplicate parent ID")
+    groups = defaultdict(list)
+    seen = set()
+    orphan_variants = []
+    for v in variations:
+        ident = _id(v.get("id"))
+        if ident in seen or ident in parent_ids:
+            raise ValueError("Duplicate or colliding WooCommerce ID")
+        seen.add(ident)
+        pid = _id(v.get("parent"))
+        if pid not in parent_ids:
+            orphan_variants.append(ident)
+        groups[pid].append(v)
+    parsed = []
+    rejected = []
+    excluded = Counter()
+    for p in parents:
+        categories = {c.get("slug") for c in p.get("categories", [])}
+        if "flavour-concentrate" not in categories:
+            excluded.update(categories or {"(uncategorized)"})
+            continue
+        try:
+            parsed.append(normalize_concentrate(p,groups[p["id"]]))
+        except (ValueError,TypeError,KeyError) as exc:
+            rejected.append({"product_id":p["id"],"name":p.get("name"),"reason":str(exc)})
+    incoming = Counter(p["identity"] for p in parsed)
+    old = reference_identity_index(db)
+    all_keys = set()
+    old_blck = set()
+    for row in db.execute("SELECT brand,name,category,source FROM flavor_reference"):
+        key = canonical_item(row["brand"],row["name"],row["category"])[2]
+        if key:
+            all_keys.add(key)
+            if row["source"] == "BLCK":
+                old_blck.add(key)
+    matches = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] in old]
+    candidates = [p for p in parsed if incoming[p["identity"]]==1 and p["identity"] not in all_keys
+                  and p["identity"] not in old]
+    conflicts = [p for p in parsed if incoming[p["identity"]]>1 or
+                 (p["identity"] in all_keys and p["identity"] not in old)]
+    def display(p):
+        return {"product_id":p["source_product_id"],"brand":p["brand"],"name":p["name"],
+                "variant_count":len(p["variants"])}
+    return {"parent_records":len(parents),"variation_records":len(variations),
+            "orphan_variation_count":len(orphan_variants),"orphan_variation_sample":orphan_variants[:30],
+            "concentrates_parsed":len(parsed),"concentrates_rejected":len(rejected),
+            "matched_existing":len(matches),"potential_new_flavours":len(candidates),
+            "ambiguous_concentrates":len(conflicts),
+            "legacy_blck_identities_not_in_parsed_feed":len(old_blck-set(incoming)),
+            "rejected":rejected,"potential_new_sample":[display(p) for p in candidates[:30]],
+            "ambiguous_sample":[display(p) for p in conflicts[:30]],
+            "excluded_category_counts":dict(excluded),
+            "note":"Read-only diagnosis; missing supplier records are not deletions, and candidate additions need review."}
