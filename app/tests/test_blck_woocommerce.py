@@ -429,7 +429,8 @@ class TestIsolatedFeedValidation(unittest.TestCase):
         for i in range(good-1+bad):
             p=copy.deepcopy(self.sample["parent"])
             p.update(id=100000+i,type="simple",variations=[],attributes=[],
-                     name=f"Unique {i} Concentrate 10ml",prices=self.sample["variants"][0]["prices"])
+                     name=f"Unique {i} Concentrate 10ml",prices=self.sample["variants"][0]["prices"],
+                     is_in_stock=True,is_purchasable=True,is_on_backorder=False)
             if i>=good-1:
                 p["brands"]=[]
             parents.append(p)
