@@ -126,3 +126,39 @@ class TestRetailerNameCleanup(unittest.TestCase):
                             ("CAP (ES)","27 Fish Concentrate (CAP) SL^")):
             with self.assertRaises(ValueError):
                 concentrate_identity(brand,title)
+
+
+class TestSimpleWooPack(unittest.TestCase):
+    def setUp(self):
+        self.product = {
+            "id":2655,"name":"Lychee Concentrate SC (RF)","type":"simple",
+            "attributes":[{"id":0,"name":"Title","taxonomy":None,"has_variations":False,
+                           "terms":[{"id":0,"name":"10ml","slug":"10ml"}]}],
+            "variations":[],"dimensions":{"length":"","width":"","height":""},
+            "weight":"0.03",
+            # Synthetic remaining fields; not observed in the diagnostic response.
+            "brands":[{"name":"RF"}],"categories":[{"slug":"flavour-concentrate"}],
+            "permalink":"https://blckflavour.co.za/product/example/",
+            "prices":{"price":"5000","currency_code":"ZAR","currency_minor_unit":2},
+            "is_in_stock":True,"is_purchasable":True,"is_on_backorder":False,
+        }
+
+    def test_actual_simple_attribute_shape(self):
+        p=normalize_concentrate(self.product,[])
+        self.assertEqual(p["variants"][0]["pack_volume_ml"],Decimal("10"))
+        self.assertEqual(p["variants"][0]["price_per_ml"],Decimal("5"))
+
+    def test_weight_only_does_not_supply_volume(self):
+        self.product["attributes"]=[]
+        with self.assertRaises(ValueError):
+            normalize_concentrate(self.product,[])
+
+    def test_conflicting_sizes_are_rejected(self):
+        self.product["attributes"][0]["terms"].append({"name":"50ml"})
+        with self.assertRaises(ValueError):
+            normalize_concentrate(self.product,[])
+
+    def test_title_and_attribute_conflict(self):
+        self.product["name"]="Lychee 50ml Concentrate SC (RF)"
+        with self.assertRaises(ValueError):
+            normalize_concentrate(self.product,[])

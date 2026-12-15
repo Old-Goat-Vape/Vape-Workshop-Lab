@@ -69,6 +69,28 @@ def concentrate_identity(brand, title):
     return canonical_item(brand, name, "Flavor")
 
 
+def explicit_volumes(text):
+    """Recognize explicitly stated volumes; never infer from shipping weight."""
+    return {Decimal(m.group(1)) * (1 if m.group(2).lower()=="ml" else 1000)
+            for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(ml|litre|liter|l)\b(?!\s*/)", _text(text), re.I)}
+
+
+def simple_pack_volume(parent):
+    """Woo simple products may declare their single size as a non-variation attribute."""
+    sizes = explicit_volumes(parent.get("name"))
+    for attr in parent.get("attributes") or []:
+        if attr.get("has_variations") is not False:
+            continue
+        label = _text(attr.get("name")).casefold()
+        if label not in {"title","size","volume","pack size"}:
+            continue
+        for term in attr.get("terms") or []:
+            sizes.update(explicit_volumes(term.get("name")))
+    if len(sizes) != 1 or min(sizes) <= 0:
+        raise ValueError("Pack size needs explicit volumetric verification")
+    return next(iter(sizes))
+
+
 def normalize_concentrate(parent, variants):
     """Normalize one explicitly classified concentrate. Fail closed on ambiguous data.
 
@@ -126,14 +148,13 @@ def normalize_concentrate(parent, variants):
                 raise ValueError("Variant label differs from declared options")
         else:
             label = title
-        # Do not infer 10ml by default. Reject ambiguous sizes.
-        size_text = " ".join(options) if options else label
-        sizes = set()
-        for m in re.finditer(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(ml|litre|liter|l)\b", size_text, re.I):
-            sizes.add(Decimal(m.group(1)) * (1 if m.group(2).lower()=="ml" else 1000))
-        if len(sizes) != 1 or min(sizes) <= 0:
-            raise ValueError("Pack size needs explicit volumetric verification")
-        volume = next(iter(sizes))
+        if parent["type"] == "simple":
+            volume = simple_pack_volume(parent)
+        else:
+            sizes = explicit_volumes(" ".join(options))
+            if len(sizes) != 1 or min(sizes) <= 0:
+                raise ValueError("Pack size needs explicit volumetric verification")
+            volume = next(iter(sizes))
         price = _price(row)
         packs.append({
             "source_product_id":f"woo:{pid}", "source_variant_id":f"woo:{vid}",
