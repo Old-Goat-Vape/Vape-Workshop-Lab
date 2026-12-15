@@ -7,7 +7,11 @@
   <h2 class="h4">Import preview</h2>
   <p>{{ ready }} ready to import{% if needs_amount %} · {{ needs_amount }} will import with unknown quantities{% endif %} · {{ skipped }} to skip</p>
   {% if kind == 'recipes' %}
-    <p>VC exports do not include batch settings. Review the PG/VG ratio and nicotine settings before mixing.</p>
+    {% if rows|selectattr('format','defined')|list %}
+      <p>TVW recipes restore their exported versions and mix settings as private works in progress. Existing recipes are not overwritten; photos and activity history are not included in CSV exports.</p>
+    {% else %}
+      <p>VC exports do not include batch settings. Review the PG/VG ratio and nicotine settings before mixing.</p>
+    {% endif %}
   {% elif lab_linked %}
     <p>New stash items will be added to the shared Lab holdings.</p>
   {% endif %}
