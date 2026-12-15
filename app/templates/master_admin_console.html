@@ -203,7 +203,7 @@
                   <div class="fw-semibold">
                     {% if vs == 'success' %}<span class="text-success">●</span>
                     {% elif vs == 'failed' %}<span class="text-danger">●</span>
-                    {% elif vs == 'running' or vs == 'stale' %}<span class="text-warning">●</span>
+                    {% elif vs in ('running','stale','partial') %}<span class="text-warning">●</span>
                     {% else %}<span class="text-secondary">●</span>{% endif %}
                     {{ name }}
                   </div>
@@ -221,6 +221,10 @@
                       added {{ latest.get('added') or 0 }} ·
                       updated {{ latest.get('updated') or 0 }}
                     </div>
+                    {% if latest.get('progress') %}
+                      <div class="text-info small">{{ latest.get('progress').get('stage') }}{% if latest.get('progress').get('page') %} · page {{ latest.get('progress').get('page') }}/{{ latest.get('progress').get('pages') }}{% endif %}</div>
+                    {% endif %}
+                    {% if latest.get('status') == 'partial' %}<div class="text-warning small">{{ latest.get('message') or 'Partial refresh; not a full success.' }}</div>{% endif %}
                     {% if latest.get('error_message') %}
                       <div class="text-danger" style="font-size:0.75rem;">{{ latest.get('error_message') }}</div>
                     {% endif %}
@@ -253,7 +257,13 @@
                 </td>
                 <td class="text-end" style="white-space:normal;">
                   <div>{{ row.get('priced_in_db') or 0 }}/{{ row.get('products_in_db') or 0 }} priced</div>
-                  <div class="text-secondary" style="font-size:0.75rem;">newest {{ row.get('newest_last_scraped') or '—' }}</div>
+                  <div class="text-secondary" style="font-size:0.75rem;">References: newest {{ row.get('newest_last_scraped') or '—' }}</div>
+                  {% if name == 'blck' %}
+                    <div class="small">Active packs: {{ row.get('active_pack_variants') or 0 }}</div>
+                    <div class="text-secondary small">Newest active pack: {{ row.get('newest_active_pack_scraped') or '—' }}</div>
+                    <div class="text-secondary small">Oldest active pack: {{ row.get('oldest_active_pack_scraped') or '—' }}</div>
+                    <div class="text-secondary small">Newest WooCommerce pack: {{ row.get('newest_woo_pack_scraped') or '—' }}</div>
+                  {% endif %}
                 </td>
               </tr>
               {% endfor %}
@@ -770,12 +780,18 @@ async function triggerScraper(name) {
   try {
     const res = await fetch(`/master-admin/scrapers/trigger/${name}`, { method: 'POST' });
     const data = await scraperResponse(res);
-    if (!res.ok || data.status !== 'success') {
+    if (name === 'blck' && data.status === 'started') {
+      box.className = 'mt-3 small text-info';
+      box.textContent = `BLCK run #${data.run_id}: ${data.message}`;
+      pollBlckRun(data.run_id);
+      return;
+    }
+    if (!res.ok || !['success','partial'].includes(data.status)) {
       box.className = 'mt-3 small text-danger';
       box.innerHTML = renderScraperDiagnostics(name, data);
       return;
     }
-    box.className = 'mt-3 small text-success';
+    box.className = data.status === 'partial' ? 'mt-3 small text-warning' : 'mt-3 small text-success';
     box.innerHTML = renderScraperDiagnostics(name, data);
     if (data.job) { renderVcJob(data.job); }
   } catch (e) {
@@ -784,6 +800,29 @@ async function triggerScraper(name) {
   }
 }
 
+let blckPollTimer;
+function pollBlckRun(runId) {
+  clearTimeout(blckPollTimer);
+  const box=document.getElementById('scraperResult');
+  if (!box) return;
+  blckPollTimer=setTimeout(async ()=>{
+    try {
+      const res=await fetch('/master-admin/scrapers/health');
+      const data=await scraperResponse(res);
+      const run=data.sources?.blck?.latest_run;
+      if (!run || run.run_id!==runId) {
+        box.textContent='Refresh status changed; reload Scraper Health.';
+        return;
+      }
+      const p=run.progress||{};
+      box.className=run.status==='started'?'mt-3 small text-info':run.status==='partial'?'mt-3 small text-warning':run.status==='success'?'mt-3 small text-success':'mt-3 small text-danger';
+      box.textContent=`BLCK #${runId}: ${run.status} · ${p.stage||run.message||run.error_message||''}${p.page?' · page '+p.page+'/'+p.pages:''} · updated ${run.updated||0}`;
+      if(run.status==='started') pollBlckRun(runId);
+    } catch(e) {
+      box.textContent='Could not read run progress; reload Scraper Health before retrying.';
+    }
+  },5000);
+}
 async function verifyLatestScraper(name) {
   const box = document.getElementById('scraperVerifyResult');
   if (!box) return;
@@ -793,8 +832,8 @@ async function verifyLatestScraper(name) {
     const res = await fetch(`/master-admin/scrapers/verify/${name}`, { method: 'POST' });
     const data = await res.json();
     const checks = (data.checks || []).map(c => `${c.ok ? 'OK' : 'FAIL'} ${c.code}: ${c.detail}`).join('\n');
-    box.className = data.status === 'success' ? 'mt-2 small text-success font-monospace' : 'mt-2 small text-danger font-monospace';
-    box.textContent = `Verify ${name} run #${(data.latest_run||{}).run_id || '?'}: ${data.status}\n${checks}`;
+    box.className = data.status === 'success' ? 'mt-2 small text-success font-monospace' : data.status==='partial'?'mt-2 small text-warning font-monospace':'mt-2 small text-danger font-monospace';
+    box.textContent = `Verify ${name} run #${(data.latest_run||{}).run_id || '?'}: ${data.status} · refresh=${data.refresh_outcome || 'unknown'} · record integrity=${data.record_integrity || 'unknown'}\n${checks}`;
   } catch (e) {
     box.className = 'mt-2 small text-danger';
     box.textContent = 'Verify request failed';

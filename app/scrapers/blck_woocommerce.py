@@ -178,7 +178,7 @@ def normalize_concentrate(parent, variants):
             "parent_sku":_text(parent.get("sku")),"variants":sorted(packs,key=lambda v:v["pack_volume_ml"])}
 
 
-def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, delay_s=1.0, deadline=None):
+def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, delay_s=1.0, deadline=None, on_page=None):
     """Fetch complete collection with stable ordering, bounded pagination and no writes."""
     from time import sleep, monotonic
     from math import ceil
@@ -232,6 +232,9 @@ def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, 
             seen.add(ident)
             previous_id = ident
             records.append(row)
+        if on_page:
+            on_page({'stage':'download_variations' if variations else 'download_parents',
+                     'page':page,'pages':pages,'records':len(records),'total':total})
         if page == pages:
             if len(records) != total:
                 raise ValueError("Catalogue record count mismatch")
