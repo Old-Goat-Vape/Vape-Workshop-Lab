@@ -1,7 +1,7 @@
-"""Rehearse only matched WooCommerce concentrate offers on an isolated SQLite copy.
+"""Transactional matched-concentrate import, shared by rehearsal and live scraper.
 
-No live scraper activation, inserts into flavour_reference, or stale-offer retirement.
-Unresolved identity groups, new candidates and other supplier categories stay untouched.
+No flavour_reference inserts, renames or deletions. Unresolved identity groups,
+new candidates and other supplier categories are not refreshed.
 """
 from datetime import datetime
 from math import isfinite
@@ -72,14 +72,37 @@ def write_matched_concentrates(db, plan):
     return dict(counts)
 
 
-def rehearse(db,feed):
-    report=build_concentrate_report(feed["parents"],feed["variations"],db,include_plan=True)
-    if report["concentrates_rejected"] or report["orphan_variation_count"]:
-        raise ValueError("Incomplete or invalid concentrate feed")
-    plan=report.pop("write_plan")
+def retire_stale_concentrate_offers(db,plan):
+    """Retain old rows and history; do not advertise unverified concentrate offers."""
+    from services.blck_supplier_catalogue import supplier_category
+    incoming={v["source_variant_id"] for p in plan for v in p["variants"]}
+    now=datetime.now().isoformat(sep=" ",timespec="seconds")
+    retired=0
+    for row in db.execute("SELECT * FROM blck_product_variants WHERE source='BLCK' AND available=1").fetchall():
+        if row["source_variant_id"] in incoming:
+            continue
+        if row["source_variant_id"].startswith("woo:") or supplier_category(row)=="Flavor":
+            db.execute("UPDATE blck_product_variants SET available=0,updated_at=? WHERE source='BLCK' AND source_variant_id=?",(now,row["source_variant_id"]))
+            db.execute("""INSERT INTO blck_variant_price_history
+                (source,source_variant_id,pack_price,price_per_ml,available,recorded_at)
+                VALUES ('BLCK',?,?,?,0,?)""",(row["source_variant_id"],row["pack_price"] or 0,row["price_per_ml"] or 0,now))
+            retired+=1
+    return retired
+
+
+def rehearse(db,feed,*,retire_stale=False):
+    # Resolve identities against the same locked snapshot that will be written.
     db.execute("BEGIN IMMEDIATE")
     try:
+        report=build_concentrate_report(feed["parents"],feed["variations"],db,include_plan=True)
+        if report["concentrates_rejected"] or report["orphan_variation_count"] or not report["concentrates_parsed"]:
+            raise ValueError("Incomplete or invalid concentrate feed")
+        plan=report.pop("write_plan")
+        if not plan:
+            raise ValueError("No verified existing matches; no writes")
         result=write_matched_concentrates(db,plan)
+        if retire_stale:
+            result["stale_concentrate_offers_retired"]=retire_stale_concentrate_offers(db,plan)
         db.commit()
     except Exception:
         db.rollback()

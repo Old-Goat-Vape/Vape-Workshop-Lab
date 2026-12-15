@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from config.catalogue_identity import register_catalogue_functions
 from scripts.blck_migration_probe import snapshot,compare
-from services.blck_woo_rehearsal import rehearse
+from scrapers.blck_scraper import scrape_vc_flavors
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -27,9 +27,13 @@ def main():
             test.execute("PRAGMA foreign_keys=ON")
             before=snapshot(test)
             fk_before={tuple(r) for r in test.execute("PRAGMA foreign_key_check")}
-            first=rehearse(test,feed)
+            first=scrape_vc_flavors(test,feed=feed)
+            if first['status']=='error':
+                raise ValueError(first['message'])
             after=snapshot(test)
-            second=rehearse(test,feed)
+            second=scrape_vc_flavors(test,feed=feed)
+            if second['status']=='error':
+                raise ValueError(second['message'])
             repeat=compare(after,snapshot(test))
             diff=compare(before,after)
             integrity=test.execute("PRAGMA quick_check").fetchone()[0]
@@ -42,7 +46,7 @@ def main():
             print(json.dumps({"sandbox_checks_passed":bool(ok),"first_import":first,
                 "changes":diff,"repeat_import":second,"repeat_changes":repeat,
                 "new_foreign_key_violations":new_fk,"integrity_check":integrity,
-                "scope":"Matched concentrates only; legacy offers, other categories and canonical costing unchanged; not deployment approval."},indent=2))
+                "scope":"Live entry point on copy; stale concentrate offers retired, other categories and canonical costing unchanged; not deployment approval."},indent=2))
             return 0 if ok else 1
 
 if __name__=="__main__":

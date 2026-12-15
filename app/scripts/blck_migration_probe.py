@@ -71,12 +71,12 @@ def dry_run(source, *, fetch=None, limit_pages=30):
             if url not in cached:
                 cached[url] = (fetch or blck_scraper.requests.get)(url, **kwargs)
             return cached[url]
-        first = blck_scraper.scrape_vc_flavors(sandbox,limit_pages=limit_pages,fetch=replay)
+        first = blck_scraper._scrape_shopify_fixture(sandbox,limit_pages=limit_pages,fetch=replay)
         after = snapshot(sandbox)
         second = None
         repeat = None
         if first["status"] == "success":
-            second = blck_scraper.scrape_vc_flavors(sandbox,limit_pages=limit_pages,fetch=replay)
+            second = blck_scraper._scrape_shopify_fixture(sandbox,limit_pages=limit_pages,fetch=replay)
             repeat = compare(after,snapshot(sandbox))
         diff = compare(before,after)
         new_fk = len({tuple(r) for r in sandbox.execute("PRAGMA foreign_key_check")} - baseline_fk)

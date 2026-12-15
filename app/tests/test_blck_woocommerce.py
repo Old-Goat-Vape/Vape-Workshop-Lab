@@ -365,3 +365,38 @@ class TestWooRehearsal(unittest.TestCase):
         self.assertEqual(db.execute("SELECT ingredient_id FROM recipe_items").fetchone()[0],1)
         self.assertEqual(db.execute("SELECT available FROM blck_product_variants WHERE source_variant_id='old'").fetchone()[0],1)
         db.close()
+
+
+class TestWooLiveEntry(unittest.TestCase):
+    def test_live_entry_retirement_and_repeat(self):
+        import sqlite3
+        from tests.test_blck_variant_costing import _schema
+        from scrapers.blck_scraper import scrape_vc_flavors
+        db=sqlite3.connect(":memory:")
+        db.row_factory=sqlite3.Row
+        _schema(db)
+        db.executescript("""
+        CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml,price_raw,unit_size_ml,url,last_scraped);
+        INSERT INTO flavor_reference VALUES(1,'TFA','Brown Sugar','Flavor','BLCK',1,3,30,10,'old','old');
+        INSERT INTO blck_product_variants(source_product_id,source_variant_id,product_title,vendor,product_type,pack_price,price_per_ml,available)
+        VALUES('legacy','old-flavour','Brown Sugar Concentrate','TFA','concentrate',30,3,1),
+              ('legacy-base','old-base','VG (Vegetable Glycerine)','BLCK','Base',100,0.1,1);
+        """)
+        sample=json.loads((Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json").read_text())
+        feed={"parents":[sample["parent"]],"variations":sample["variants"]}
+        first=scrape_vc_flavors(db,feed=feed)
+        self.assertEqual(first["status"],"partial",first)
+        self.assertEqual(first["updated"],1)
+        self.assertEqual(first["stale_concentrate_offers_retired"],1)
+        self.assertEqual(db.execute("SELECT available FROM blck_product_variants WHERE source_variant_id='old-flavour'").fetchone()[0],0)
+        self.assertEqual(db.execute("SELECT available FROM blck_product_variants WHERE source_variant_id='old-base'").fetchone()[0],1)
+        n=db.execute("SELECT COUNT(*) FROM blck_variant_price_history").fetchone()[0]
+        second=scrape_vc_flavors(db,feed=feed)
+        self.assertEqual(second["status"],"partial",second)
+        self.assertEqual(second["stale_concentrate_offers_retired"],0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_variant_price_history").fetchone()[0],n)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],1)
+        invalid=scrape_vc_flavors(db,feed={"parents":[],"variations":[]})
+        self.assertEqual(invalid["status"],"error")
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_variant_price_history").fetchone()[0],n)
+        db.close()

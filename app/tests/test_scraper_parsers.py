@@ -209,7 +209,7 @@ class TestBlckParser(unittest.TestCase):
                 return _Empty()
 
             with mock.patch.object(blck_scraper.requests, "get", side_effect=_get):
-                result = blck_scraper.scrape_vc_flavors(db, limit_pages=2)
+                result = blck_scraper._scrape_shopify_fixture(db, limit_pages=2)
 
         self.assertEqual(result["status"], "success")
         self.assertIn("added", result)
@@ -233,7 +233,7 @@ class TestBlckParser(unittest.TestCase):
             response = mock.Mock(url=blck_scraper.BLCK_ORIGIN + "/products.json")
             response.json.return_value = payload
             with mock.patch.object(blck_scraper.requests,"get",return_value=response):
-                result = blck_scraper.scrape_vc_flavors(db)
+                result = blck_scraper._scrape_shopify_fixture(db)
             self.assertEqual(result["status"],"error")
             self.assertEqual(db.execute("SELECT price_per_ml FROM flavor_reference").fetchone()[0],3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],0)
@@ -253,7 +253,7 @@ class TestBlckParser(unittest.TestCase):
         end = mock.Mock(url=first.url)
         end.json.return_value = {"products":[]}
         with mock.patch.object(blck_scraper.requests,"get",side_effect=[first,end]):
-            result = blck_scraper.scrape_vc_flavors(db,limit_pages=2)
+            result = blck_scraper._scrape_shopify_fixture(db,limit_pages=2)
         self.assertEqual(result["status"],"error")
         self.assertIn("ID overlap",result["errors"][0])
         self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],1)
@@ -292,7 +292,7 @@ class TestBlckParser(unittest.TestCase):
         sample = json.loads((FIX / "blck_products_sample.json").read_text(encoding="utf-8"))
         response = mock.Mock(url=blck_scraper.BLCK_ORIGIN+"/products.json")
         response.json.return_value = sample
-        result = blck_scraper.scrape_vc_flavors(db,limit_pages=1,fetch=lambda *a,**k:response)
+        result = blck_scraper._scrape_shopify_fixture(db,limit_pages=1,fetch=lambda *a,**k:response)
         self.assertEqual(result["status"],"error")
         self.assertEqual(db.execute("SELECT COUNT(*) FROM blck_product_variants").fetchone()[0],0)
         db.close()
@@ -364,7 +364,9 @@ class TestLiveScraperSmoke(unittest.TestCase):
         db.row_factory = sqlite3.Row
         _schema(db)
         result = scrape_vc_flavors(db, limit_pages=30)
-        self.assertGreater(result["added"] + result["updated"], 0)
+        # A fresh DB has no verified existing identities; the new scraper
+        # must refuse rather than auto-create catalogue entries.
+        self.assertEqual(result["status"],"error")
 
     def test_clyrolinx_live_one_page(self):
         from scrapers.clyrolinx_scraper import run_clyrolinx_scraper

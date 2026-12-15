@@ -178,9 +178,9 @@ def normalize_concentrate(parent, variants):
             "parent_sku":_text(parent.get("sku")),"variants":sorted(packs,key=lambda v:v["pack_volume_ml"])}
 
 
-def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, delay_s=1.0):
+def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, delay_s=1.0, deadline=None):
     """Fetch complete collection with stable ordering, bounded pagination and no writes."""
-    from time import sleep
+    from time import sleep, monotonic
     from math import ceil
     if not 1 <= per_page <= 100 or max_pages < 1:
         raise ValueError("Invalid pagination configuration")
@@ -194,9 +194,17 @@ def fetch_collection(session, *, variations=False, per_page=100, max_pages=100, 
             params["type"] = "variation"
         if page > 1:
             sleep(max(0,delay_s))
-        response = session.get(STORE_API,params=params,timeout=45,
+        timeout=45
+        if deadline is not None:
+            remaining=deadline-monotonic()
+            if remaining <= 0:
+                raise ValueError("Catalogue retrieval exceeded time budget; no writes")
+            timeout=min(timeout,remaining)
+        response = session.get(STORE_API,params=params,timeout=timeout,
             headers={"User-Agent":"TheVapeWorkshop-Catalogue/1.0 (+https://thevapeworkshop.com/)"})
         response.raise_for_status()
+        if deadline is not None and monotonic() >= deadline:
+            raise ValueError("Catalogue retrieval exceeded time budget; no writes")
         target = urlsplit(response.url)
         if target.scheme != "https" or target.hostname not in {"blckflavour.co.za","www.blckflavour.co.za"}:
             raise ValueError("Unexpected catalogue redirect")
