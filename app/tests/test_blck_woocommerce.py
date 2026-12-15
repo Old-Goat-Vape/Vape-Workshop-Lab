@@ -242,3 +242,34 @@ class TestLegacyAliasAudit(unittest.TestCase):
         result=self.report()
         self.assertEqual(result["ambiguous_concentrates"],1)
         self.assertEqual(result["potential_new_flavours"],0)
+
+
+class TestVisibleCatalogueResolution(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        self.db=sqlite3.connect(":memory:")
+        self.db.row_factory=sqlite3.Row
+        self.db.execute("CREATE TABLE flavor_reference(id INTEGER PRIMARY KEY,brand,name,category,source,active,price_per_ml)")
+        self.db.execute("CREATE TABLE flavours(id INTEGER PRIMARY KEY,brand,canonical_name,category,source_flavor_ref_id,merged_into_flavour_id,is_hidden,is_invalid,moderation_status)")
+        self.db.executemany("INSERT INTO flavor_reference VALUES(?,?,?,?,?,?,?)",[
+            (1,"TFA","Brown Sugar","Flavor","BLCK",1,3),
+            (2,"TFA","Brown Sugar","Flavor","VC",1,0)])
+        self.db.execute("INSERT INTO flavours VALUES(10,'TFA','Brown Sugar','Flavor',1,NULL,0,0,'active')")
+        self.sample=json.loads((Path(__file__).parent/"fixtures"/"scrapers"/"blck_woocommerce_brown_sugar.json").read_text())
+    def tearDown(self):
+        self.db.close()
+    def report(self):
+        from scrapers.blck_woocommerce import build_concentrate_report
+        return build_concentrate_report([self.sample["parent"]],self.sample["variants"],self.db)
+    def test_unique_visible_catalogue_reference(self):
+        result=self.report()
+        self.assertEqual(result["resolved_by_visible_catalogue"],1)
+        self.assertEqual(result["matched_existing"],1)
+        self.assertEqual(result["catalogue_resolution_details"][0]["reference_id"],1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM flavor_reference").fetchone()[0],2)
+    def test_two_visible_entries_still_conflict(self):
+        self.db.execute("INSERT INTO flavours VALUES(11,'TFA','Brown Sugar','Flavor',2,NULL,0,0,'active')")
+        self.assertEqual(self.report()["ambiguous_concentrates"],1)
+    def test_other_visible_link_still_conflicts(self):
+        self.db.execute("INSERT INTO flavours VALUES(11,'TFA','Another Name','Flavor',2,NULL,0,0,'active')")
+        self.assertEqual(self.report()["ambiguous_concentrates"],1)

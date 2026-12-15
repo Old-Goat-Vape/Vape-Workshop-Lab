@@ -303,7 +303,25 @@ def build_concentrate_report(parents, variations, db):
             if row["source"] == "BLCK":
                 old_blck.add(key)
                 old_blck_by_category[str(row["category"] or "(unspecified)")].add(key)
+    # The public library is flavours, not flavor_reference. Old reference rows
+    # may remain active for recipe history even after their catalogue entries
+    # were merged. Resolve only using a unique visible catalogue identity;
+    # never choose between multiple visible catalogue entries.
+    catalogue_targets = defaultdict(set)
+    visible_links = defaultdict(set)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flavours'").fetchone():
+        for row in db.execute("""SELECT id,brand,canonical_name,category,source_flavor_ref_id
+             FROM flavours WHERE COALESCE(merged_into_flavour_id,0)=0
+             AND COALESCE(is_hidden,0)=0 AND COALESCE(is_invalid,0)=0
+             AND LOWER(COALESCE(moderation_status,'active'))='active'"""):
+            ref = row["source_flavor_ref_id"]
+            key = canonical_item(row["brand"],row["canonical_name"],row["category"])[2]
+            if key and ref:
+                catalogue_targets[key].add((row["id"],ref))
+                visible_links[ref].add(row["id"])
     matches, candidates, conflicts, alias_matches = [], [], [], []
+    catalogue_resolutions = []
+    raw_reference_conflicts = 0
     conflict_details = []
     matched_target_ids = set()
     for product in parsed:
@@ -319,7 +337,21 @@ def build_concentrate_report(parents, variations, db):
         if incoming[key] > 1:
             reason = "Multiple incoming products share one identity"
         elif len(targets) > 1:
-            reason = "Multiple existing active reference IDs"
+            raw_reference_conflicts += 1
+            catalogue = catalogue_targets.get(key,set())
+            linked = set().union(*(visible_links.get(r,set()) for r in targets))
+            if len(catalogue) == 1:
+                catalogue_id, ref_id = next(iter(catalogue))
+                if ref_id in targets and linked == {catalogue_id}:
+                    catalogue_resolutions.append({
+                        "product_id":product["source_product_id"],"brand":product["brand"],
+                        "name":product["name"],"catalogue_id":catalogue_id,
+                        "reference_id":ref_id,"other_reference_ids":sorted(targets-{ref_id})})
+                    targets = {ref_id}
+                else:
+                    reason = "Competing reference links require review"
+            else:
+                reason = "Multiple existing active reference IDs"
         elif not targets and (key in all_keys or legacy):
             reason = "Only inactive or unresolved existing references"
         if reason:
@@ -369,6 +401,9 @@ def build_concentrate_report(parents, variations, db):
             "concentrates_parsed":len(parsed),"concentrates_rejected":len(rejected),
             "matched_existing":len(matches)+len(alias_matches),"direct_matches":len(matches),
             "legacy_alias_matches":len(alias_matches),"legacy_alias_match_details":alias_matches,
+            "raw_reference_conflicts":raw_reference_conflicts,
+            "resolved_by_visible_catalogue":len(catalogue_resolutions),
+            "catalogue_resolution_details":catalogue_resolutions,
             "potential_new_flavours":len(candidates),"candidate_review":candidate_review,
             "identity_conflict_details":conflict_details,
             "ambiguous_concentrates":len(conflicts),
