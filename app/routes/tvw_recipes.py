@@ -1465,7 +1465,8 @@ def tvw_member_import():
     label = "private recipes" if kind == "recipes" else "stash items"
     if count:
         unknown_note = f" Quantity unknown for {unknown_count}." if unknown_count else ""
-        flash(f"Imported {count} {label}.{unknown_note} Skipped {len(rows) - count} records.", "success")
+        skipped_count = sum(row.get("record_count", 1) for row in rows if "issue" in row)
+        flash(f"Imported {count} {label}.{unknown_note} Skipped {skipped_count} records.", "success")
     else:
         flash(f"No {label} imported. The preview explains why the records were skipped.", "warning")
     if queued:

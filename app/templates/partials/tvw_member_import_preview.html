@@ -1,7 +1,8 @@
 {% if error %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% endif %}
 {% if rows %}
   {% set matched = rows|rejectattr('issue', 'defined')|list %}
-  {% set skipped = rows|length - matched|length %}
+  {% set skipped = rows|selectattr('issue', 'defined')|map(attribute='record_count', default=1)|sum %}
+  {% set native_stash = kind == 'stash' and rows|selectattr('format', 'defined')|selectattr('format', 'equalto', 'tvw_stash')|list %}
   {% set needs_amount = matched|rejectattr('quantity', 'defined')|list|length if kind == 'stash' else 0 %}
   {% set ready = matched|length - needs_amount %}
   <h2 class="h4">Import preview</h2>
@@ -15,11 +16,13 @@
   {% elif lab_linked %}
     <p>New stash items will be added to the shared Lab holdings.</p>
   {% endif %}
-  {% if kind == 'stash' and rows|selectattr('format','defined')|list %}
+  {% if native_stash %}
+    <p>TVW stash import restores flavour identities and volumes in ml, preserving blank unknown quantities and explicit zero. Existing quantities stay unchanged. Notebook entries, reviews and tasting history are not restored here.</p>
+  {% elif kind == 'stash' and rows|selectattr('format', 'defined')|selectattr('format', 'equalto', 'elr_stash')|list %}
     <p>ELR stash import transfers flavour identities and volumes in ml. Cost, single-flavour percentage, rating, usage flags and notes are not imported. Blank volumes stay unknown; explicit zero volumes stay zero.</p>
   {% endif %}
   {% if needs_amount %}
-    <p>Enter quantities now or leave them blank and fill them in later in My Stash. What Can I Make? only counts measured stock.</p>
+    {% if native_stash %}<p>Unknown quantities remain unknown and can be filled in later in My Stash.</p>{% else %}<p>Enter quantities now or leave them blank and fill them in later in My Stash. What Can I Make? only counts measured stock.</p>{% endif %}
   {% endif %}
   {% if review_count %}
     <p>Confirm to send {{ review_count }} unmatched flavour{% if review_count != 1 %}s{% endif %} to admins for review. You can retry the affected records after review.</p>
@@ -38,6 +41,8 @@
             <td>
               {% if row.issue is defined %}
                 {{ row.issue }}{% if row.review_flavours %} · Admin review on confirmation{% endif %}
+              {% elif native_stash and row.quantity is not defined %}
+                Quantity unknown (preserved)
               {% elif kind == 'stash' and row.quantity is not defined %}
                 <label class="visually-hidden" for="import-quantity-{{ loop.index0 }}">Quantity in ml for {{ row.name }}</label>
                 <input class="form-control form-control-sm" id="import-quantity-{{ loop.index0 }}"
