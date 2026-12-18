@@ -200,10 +200,25 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+
+    # Allow a 32 MiB CSV plus multipart overhead, only on the import route.
+    location = /imports {
+        client_max_body_size 33m;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
 }
 ```
 
 Then enable HTTPS with the server's normal Certbot/Let's Encrypt setup.
+For existing HTTPS installations, apply the `/imports` limit in the active
+HTTPS server block, using the same upstream and proxy settings as `location /`.
+Validate with `sudo nginx -t` before reloading. Do not raise the limit for
+unrelated endpoints. TVW native imports allow up to 50,000 ingredient records;
+other CSV formats retain their 2,000-record limit.
 
 ---
 

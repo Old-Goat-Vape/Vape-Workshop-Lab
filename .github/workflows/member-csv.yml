@@ -4,6 +4,9 @@ on:
     paths:
       - 'app/services/member_import_service.py'
       - 'app/services/member_csv_export_service.py'
+      - 'app/routes/tvw_recipes.py'
+      - 'app/static/tvw-member-import.js'
+      - 'app/tests/js/member_import_preview.test.cjs'
       - 'app/tests/test_member_import.py'
       - 'app/tests/test_member_csv_export.py'
       - 'app/templates/tvw_member_import.html'
@@ -23,3 +26,4 @@ jobs:
       - run: pip install -r requirements.txt
       - working-directory: app
         run: python -m unittest -v tests.test_member_import tests.test_member_csv_export
+      - run: node --test app/tests/js/member_import_preview.test.cjs

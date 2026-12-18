@@ -16,8 +16,22 @@ from models import recipes_repo
 from services import flavour_request_service, recipe_story_service
 from services.member_csv_export_service import RECIPE_COLUMNS
 
-MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 32 * 1024 * 1024
+# Allow multipart headers and the existing stash quantity controls in addition
+# to the file itself. Keep Nginx's /imports body limit at least this large.
+MAX_REQUEST_BYTES = MAX_BYTES + 1024 * 1024
 MAX_ROWS = 2000
+# Native exports contain one record per ingredient per version, not per recipe.
+MAX_NATIVE_ROWS = 50_000
+
+
+class ImportTooLarge(ValueError):
+    """The selected CSV exceeds the bounded import file size."""
+
+
+def file_size_error():
+    return f"CSV upload too large. Choose a CSV file up to {MAX_BYTES // (1024 * 1024)} MiB. Split recipe exports only at complete recipe boundaries."
+
 VC_HEADER = (
     "recipe id", "recipe name", "recipe created", "flavours", "total flavour percent",
     "notes", "steep time", "updated", "orig recipe id", "description", "revision",
@@ -172,11 +186,13 @@ def _native_text(value):
 
 def _native_recipes(rest, delimiter):
     groups={}
-    for number, values in enumerate(csv.reader(io.StringIO(rest,newline=""),delimiter=delimiter,strict=True),1):
-        if number > MAX_ROWS:
-            raise ValueError(f"Split the export at recipe boundaries into files of at most {MAX_ROWS:,} records.")
+    number=0
+    for values in csv.reader(io.StringIO(rest,newline=""),delimiter=delimiter,strict=True):
         if not values or not any(v.strip() for v in values):
             continue
+        number+=1
+        if number > MAX_NATIVE_ROWS:
+            raise ValueError(f"Split the export at recipe boundaries into files of at most {MAX_NATIVE_ROWS:,} records.")
         # Reject structurally incomplete files rather than restore partial recipes.
         if len(values)!=len(RECIPE_COLUMNS):
             raise ValueError(f"Record {number} has the wrong number of columns.")
@@ -265,8 +281,10 @@ def _native_recipes(rest, delimiter):
 
 
 def read_export(data):
-    if not data or len(data) > MAX_BYTES:
-        raise ValueError("Choose a CSV file up to 4 MB.")
+    if not data:
+        raise ValueError("Choose a non-empty CSV file.")
+    if len(data) > MAX_BYTES:
+        raise ImportTooLarge(file_size_error())
     try:
         raw = data.decode("utf-8-sig")
         if "\x00" in raw:

@@ -13,6 +13,7 @@ import uuid
 from secrets import compare_digest
 
 from flask import Blueprint, abort, current_app, flash, make_response, redirect, render_template, request, session, url_for, send_file
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from db import SQLITE_BUSY_USER_MESSAGE, is_sqlite_busy_error, sqlite_retry
 from models import recipes_repo, users_repo
@@ -1389,16 +1390,28 @@ def tvw_member_import():
     def page(*, fragment=False, status=200, **values):
         template = "partials/tvw_member_import_preview.html" if fragment else "tvw_member_import.html"
         review_count = len(imports.review_candidates(values.get("rows", ())))
-        response = make_response(render_template(template, review_count=review_count, **values), status)
+        response = make_response(render_template(template, review_count=review_count,
+            max_csv_bytes=imports.MAX_BYTES, max_csv_mib=imports.MAX_BYTES // (1024 * 1024), **values), status)
         response.headers["Cache-Control"] = "private, no-store"
+        if fragment:
+            response.headers["X-TVW-Import-Preview"] = "1"
         return response
 
     if request.method == "GET":
         return page()
 
+    fragment = request.headers.get("X-TVW-Import-Preview") == "1"
+    # Enforce a request-body cap before parsing multipart data; the upload
+    # itself is checked separately so multipart overhead does not reject a
+    # valid file at the advertised limit.
+    if request.content_length is not None and request.content_length > imports.MAX_REQUEST_BYTES:
+        return page(error=imports.file_size_error(), status=413, fragment=fragment)
     request.max_form_parts = imports.MAX_ROWS + 10
-    action = request.form.get("action")
-    fragment = action == "preview" and request.headers.get("X-TVW-Import-Preview") == "1"
+    try:
+        action = request.form.get("action")
+    except RequestEntityTooLarge:
+        return page(error="Upload rejected by the server's request size or form limit. Choose a smaller CSV or contact an administrator.", status=413, fragment=fragment)
+    fragment = action == "preview" and fragment
     if action not in {"preview", "apply"}:
         return page(error="Preview the CSV before importing it.", status=400)
     user_id = int(session["user_id"])
@@ -1414,6 +1427,8 @@ def tvw_member_import():
     try:
         data = upload.read(imports.MAX_BYTES + 1) if upload is not None else b""
         kind, entries = imports.read_export(data)
+    except imports.ImportTooLarge as error:
+        return page(error=str(error), status=413, fragment=fragment)
     except ValueError as error:
         return page(error=str(error), status=400, fragment=fragment)
 

@@ -8,7 +8,8 @@
   <form id="member-import-form" action="{{ url_for('tvw_recipes.tvw_member_import') }}" method="post" enctype="multipart/form-data">
     <div class="mb-3">
       <label for="member-import-file" class="form-label">CSV file</label>
-      <input id="member-import-file" name="file" class="form-control" type="file" accept=".csv,text/csv" required>
+      <input id="member-import-file" name="file" class="form-control" type="file" accept=".csv,text/csv" data-max-bytes="{{ max_csv_bytes }}" aria-describedby="member-import-size" required>
+      <div id="member-import-size" class="form-text">Maximum CSV file size: {{ max_csv_mib }} MiB.</div>
     </div>
     <button type="submit" name="action" value="preview" class="btn btn-outline-light">Preview import</button>
     <div id="member-import-preview" class="mt-3" aria-live="polite">
@@ -17,5 +18,5 @@
     </div>
   </form>
 </div>
-<script src="{{ url_for('static', filename='tvw-member-import.js', v=2) }}" defer></script>
+<script src="{{ url_for('static', filename='tvw-member-import.js', v=3) }}" defer></script>
 {% endblock %}
