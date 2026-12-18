@@ -114,9 +114,20 @@ and ExecStart to the line above.
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
           proxy_set_header X-Forwarded-Proto $scheme;
       }
+      # 32 MiB CSV plus multipart overhead; other routes retain their limits.
+      location = /imports {
+          client_max_body_size 33m;
+          proxy_pass http://127.0.0.1:8000;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+      }
   }
 
 Enable TLS with certbot when ready.
+On an existing HTTPS installation, update the active HTTPS server block and
+reuse the existing proxy settings. Run sudo nginx -t before reloading.
 
 --------------------------------------------------------------------------------
 8. TVW_ENABLE_LAB_MODULES

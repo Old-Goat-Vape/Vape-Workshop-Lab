@@ -1,6 +1,7 @@
 import csv
 import io
 import unittest
+from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
@@ -276,6 +277,73 @@ class NativeRoundTripTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT notes FROM recipe_private_notebooks WHERE recipe_id=? AND user_id=2",(recipe["id"],)).fetchone()[0],"My private note")
             self.assertEqual(db.execute("SELECT tag FROM recipe_tags WHERE recipe_id=?",(recipe["id"],)).fetchone()[0],"dessert")
         self.assertIn(b"Already imported",self.upload(data,"preview").data)
+
+    def test_large_native_export_can_preview_and_restore(self):
+        # Create an actual TVW export with over 2,000 ingredient records and
+        # more than 4 MiB, reproducing both previous import ceilings.
+        self._login(1, "member1", "member")
+        count = 300
+        notes = "Synthetic long recipe notebook. " * 75
+        with base.flask_app.app_context():
+            db = get_db()
+            db.executemany("INSERT INTO flavor_reference(id,brand,name,category,density,active) VALUES(?,'Test',?,'Flavor',1.036,1)",
+                           [(i, f"Extra {i}") for i in range(103, 109)])
+            db.executemany("INSERT INTO recipes(id,name,created_by,visibility,current_version_id) VALUES(?,?,1,'private',?)",
+                           [(i, f"Synthetic recipe {i}", i) for i in range(1, count+1)])
+            db.executemany("""INSERT INTO recipe_versions(id,recipe_id,version_number,notes,target_vg_pg_ratio,total_flavor_percent,default_batch_ml,default_nic_mg_ml,default_nic_base_mg_ml,default_nicotine_carrier)
+                VALUES(?,?,'1.0',?,'70/30',8,60,3,100,'PG')""", [(i, i, notes) for i in range(1, count+1)])
+            db.executemany("INSERT INTO recipe_items(version_id,ingredient_id,amount_percent) VALUES(?,?,1)",
+                           [(i, flavour) for i in range(1, count+1) for flavour in range(101, 109)])
+            db.commit()
+        data = self.client.get("/recipes/export.csv").data
+        self.assertGreater(len(data), 5 * 1024 * 1024)
+        self.assertGreater(len(list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"))))), imports.MAX_ROWS)
+        original = self.upload(data, "preview")
+        self.assertEqual(original.status_code, 200)
+        self.assertIn(f"0 ready to import · {count} to skip", original.text)
+        self._login(2, "member2", "member")
+        preview = self.upload(data, "preview")
+        self.assertIn(f"{count} ready to import", preview.text)
+        self.assertEqual(self.upload(data, "apply", self.token(preview)).status_code, 302)
+        with base.flask_app.app_context():
+            db = get_db()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recipes WHERE created_by=2 AND visibility='private'").fetchone()[0], count)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recipe_items i JOIN recipe_versions v ON v.id=i.version_id JOIN recipes r ON r.id=v.recipe_id WHERE r.created_by=2").fetchone()[0], count * 8)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recipe_versions v JOIN recipes r ON r.id=v.recipe_id WHERE r.created_by=2 AND v.notes=? AND v.target_vg_pg_ratio='70/30'", (notes,)).fetchone()[0], count)
+
+    def test_native_row_limit_counts_only_nonempty_records(self):
+        from services.member_csv_export_service import RECIPE_COLUMNS
+        out = io.StringIO(newline="")
+        writer = csv.DictWriter(out, fieldnames=RECIPE_COLUMNS)
+        writer.writeheader()
+        writer.writerow({"recipe_id": "1", "recipe_name": "Empty draft"})
+        out.write("\r\n\r\n")
+        with patch.object(imports, "MAX_NATIVE_ROWS", 1):
+            self.assertEqual(len(imports.read_export(out.getvalue().encode())[1]), 1)
+            writer.writerow({"recipe_id": "2", "recipe_name": "Another draft"})
+            with self.assertRaisesRegex(ValueError, "recipe boundaries"):
+                imports.read_export(out.getvalue().encode())
+
+    def test_oversized_upload_reports_413_without_importing(self):
+        self._login(1, "member1", "member")
+        self.assertIn(b"Maximum CSV file size: 32 MiB", self.client.get("/imports").data)
+        with patch.object(imports, "MAX_BYTES", 1024 * 1024):
+            data = b"x" * (imports.MAX_BYTES + 1)
+            response = self.client.post("/imports", data={"file": (io.BytesIO(data), "large.csv"), "action": "preview"}, headers={"X-TVW-Import-Preview": "1"})
+            self.assertEqual(response.status_code, 413)
+            self.assertEqual(response.headers["X-TVW-Import-Preview"], "1")
+            self.assertIn(b"CSV upload too large", response.data)
+            self.assertIn(b"1 MiB", response.data)
+        with patch.object(imports, "MAX_REQUEST_BYTES", 1024):
+            response = self.client.post("/imports", data={"file": (io.BytesIO(b"x" * 2048), "large.csv"), "action": "preview"}, headers={"X-TVW-Import-Preview": "1"})
+            self.assertEqual(response.status_code, 413)
+            self.assertIn(b"CSV upload too large", response.data)
+        with patch.dict(base.flask_app.config, {"MAX_CONTENT_LENGTH": 1024}):
+            response = self.client.post("/imports", data={"file": (io.BytesIO(b"x" * 2048), "large.csv"), "action": "preview"}, headers={"X-TVW-Import-Preview": "1"})
+            self.assertEqual(response.status_code, 413)
+            self.assertIn("server's request size or form limit", BeautifulSoup(response.data, "html.parser").get_text())
+        with base.flask_app.app_context():
+            self.assertEqual(get_db().execute("SELECT COUNT(*) FROM recipes").fetchone()[0], 0)
 
 
 class ELRStashTests(unittest.TestCase):
