@@ -346,6 +346,131 @@ class NativeRoundTripTests(unittest.TestCase):
             self.assertEqual(get_db().execute("SELECT COUNT(*) FROM recipes").fetchone()[0], 0)
 
 
+class NativeStashRoundTripTests(unittest.TestCase):
+    setUp = MemberImportTests.setUp
+    tearDown = MemberImportTests.tearDown
+    _login = MemberImportTests._login
+    upload = MemberImportTests.upload
+    token = MemberImportTests.token
+
+    def test_unmodified_flavour_export_restores_stash_but_not_history(self):
+        with base.flask_app.app_context():
+            db = get_db()
+            db.executemany("INSERT INTO flavours(id,brand,canonical_name,category,source_flavor_ref_id) VALUES(?,'Test',?,'Flavor',?)",
+                [(31, "Vanilla", 101), (32, "Cream", 102), (33, "Fruit", None), (34, "Extra", None)])
+            db.executemany("INSERT INTO user_stash_items(user_id,flavour_id,quantity_ml,is_favorite) VALUES(?,?,?,?)",
+                [(1,31,12.5,0),(1,32,0,0),(1,33,None,0),(1,34,19,0),(2,34,7,1)])
+            db.execute("INSERT INTO flavour_private_notebooks(user_id,flavour_id,notes) VALUES(1,31,'Do not copy this private note'),(2,34,'Existing private note')")
+            db.execute("INSERT INTO flavour_notes(flavour_id,author_user_id,note) VALUES(31,1,'Shared note')")
+            db.execute("INSERT INTO flavour_reviews(flavour_id,author_user_id,rating,review,steep_days) VALUES(31,1,4,'Personal review',0)")
+            db.execute("INSERT INTO flavour_tasting_tests(id,user_id,flavour_id,kind,percentage,pg_percent) VALUES(41,1,31,'single',2.5,30)")
+            db.execute("INSERT INTO flavour_tasting_observations(test_id,age_days,strength,impressions) VALUES(41,7,'balanced','Observation')")
+            db.commit()
+        self._login(1, "member1", "member")
+        exported = self.client.get("/flavours/export.csv")
+        self.assertEqual(exported.status_code, 200)
+        data = exported.data
+        self.assertIn(b"Do not copy this private note", data)
+        original = self.upload(data, "preview")
+        self.assertEqual(original.status_code, 200)
+        self.assertIn("0 ready to import · 8 to skip", original.text)
+        self.assertNotIn(b"Do not copy this private note", original.data)
+        self.assertNotIn(b"Import 4 stash items", original.data)
+
+        self._login(2, "member2", "member")
+        preview = self.upload(data, "preview")
+        self.assertIn("2 ready to import · 1 will import with unknown quantities · 5 to skip", preview.text)
+        self.assertIn("Quantity unknown (preserved)", preview.text)
+        self.assertIn("Saved quantity kept", preview.text)
+        self.assertIn("Notebook entries, reviews and tasting history are not restored here", preview.text)
+        self.assertNotIn('name="quantity_', preview.text)
+        self.assertNotIn("ELR stash import", preview.text)
+        # Even a crafted form quantity override cannot alter a native unknown.
+        response = self.upload(data, "apply", self.token(preview), **{f"quantity_{i}": "99" for i in range(4)})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("Imported 3 stash items. Quantity unknown for 1. Skipped 5 records.", self.client.get("/stash").text)
+        with base.flask_app.app_context():
+            db = get_db()
+            self.assertEqual([tuple(r) for r in db.execute("SELECT flavour_id,quantity_ml,is_favorite FROM user_stash_items WHERE user_id=2 ORDER BY flavour_id")],
+                [(31,12.5,0),(32,0,0),(33,None,0),(34,7,1)])
+            self.assertEqual([tuple(r) for r in db.execute("SELECT flavour_id,notes FROM flavour_private_notebooks WHERE user_id=2")], [(34,"Existing private note")])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavour_notes WHERE author_user_id=2").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavour_reviews WHERE author_user_id=2").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavour_tasting_tests WHERE user_id=2").fetchone()[0], 0)
+        self.assertIn("0 ready to import · 8 to skip", self.upload(data, "preview").text)
+
+    def test_native_stash_validates_quantity_status_units_and_record_type(self):
+        from services.member_csv_export_service import csv_file, FLAVOUR_COLUMNS
+        row = {"record_type": "stash", "brand": "Test", "flavour_name": "Vanilla", "quantity_unit": "ml", "quantity_status": "known", "quantity": 2.5}
+        data = csv_file(FLAVOUR_COLUMNS, [
+            row, {**row, "quantity_status":"unknown", "quantity":None}, {**row, "quantity":0},
+            {**row, "quantity_unit":"g"}, {**row, "quantity":None},
+            {**row, "quantity_status":"unknown"}, {**row, "quantity_status":"other"},
+            {**row, "record_type":"unexpected"}, {**row, "quantity":-1},
+        ]).getvalue()
+        kind, rows = imports.read_export(data)
+        self.assertEqual(kind, "stash")
+        self.assertEqual(rows[0]["quantity"], 2.5)
+        self.assertNotIn("quantity", rows[1])
+        self.assertEqual(rows[2]["quantity"], 0)
+        self.assertEqual(sum("issue" in r for r in rows), 6)
+        self.assertIn("no unit conversion", rows[3]["issue"])
+
+    def test_native_lab_stash_export_and_restore_preserves_unknown_stock(self):
+        with base.flask_app.app_context():
+            db = get_db()
+            db.executemany("INSERT INTO flavours(id,brand,canonical_name,category,source_flavor_ref_id) VALUES(?,'Test',?,'Flavor',?)",
+                           [(31,"Vanilla",101),(32,"Cream",102)])
+            db.executemany("INSERT INTO library_items(reference_id,current_stock,unit,low_stock_threshold,status,active) VALUES(?,?,'ml',10,?,1)",
+                           [(101,12.5,"In Use"),(102,0,"Quantity unknown")])
+            db.commit()
+        self._login(3, "Old Goat", "Old Goat")
+        data = self.client.get("/flavours/export.csv").data
+        self.assertIn("0 ready to import · 2 to skip", self.upload(data,"preview").text)
+        self._login(1, "member1", "member")
+        preview = self.upload(data,"preview")
+        self.assertIn("1 ready to import · 1 will import with unknown quantities", preview.text)
+        self.assertEqual(self.upload(data,"apply",self.token(preview)).status_code,302)
+        with base.flask_app.app_context():
+            db = get_db()
+            self.assertEqual([tuple(r) for r in db.execute("SELECT flavour_id,quantity_ml FROM user_stash_items WHERE user_id=1 ORDER BY flavour_id")],[(31,12.5),(32,None)])
+            self.assertEqual([tuple(r) for r in db.execute("SELECT reference_id,current_stock,status FROM library_items ORDER BY reference_id")],[(101,12.5,"In Use"),(102,0,"Quantity unknown")])
+
+    def test_native_stash_large_mixed_exports_count_ignored_records(self):
+        from services.member_csv_export_service import csv_file, FLAVOUR_COLUMNS
+        row = {"record_type": "stash", "brand": "Test", "flavour_name": "Vanilla", "quantity_unit": "ml", "quantity_status": "known", "quantity": 2.5}
+        history_count = imports.MAX_ROWS + 1
+        data = csv_file(FLAVOUR_COLUMNS, [row] + [{**row, "record_type":"reference_review", "notes":"Not restored"}] * history_count).getvalue()
+        kind, rows = imports.read_export(data)
+        self.assertEqual(kind, "stash")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["record_count"], history_count)
+        self.assertNotIn("notes", rows[1])
+        with patch.object(imports, "MAX_NATIVE_ROWS", history_count):
+            with self.assertRaisesRegex(ValueError, "Split the flavour export"):
+                imports.read_export(data)
+
+    def test_native_stash_unmatched_and_duplicate_flavours_cannot_pollute_catalogue(self):
+        from services.member_csv_export_service import csv_file, FLAVOUR_COLUMNS
+        self._login(1, "member1", "member")
+        with base.flask_app.app_context():
+            db = get_db()
+            db.execute("INSERT INTO flavours(id,brand,canonical_name,category,source_flavor_ref_id) VALUES(31,'Test','Vanilla','Flavor',101)")
+            db.commit()
+        row = {"record_type":"stash", "brand":"Test", "flavour_name":"Vanilla", "quantity_unit":"ml", "quantity_status":"known", "quantity":2.5}
+        data = csv_file(FLAVOUR_COLUMNS, [row, {**row, "quantity":5}, {**row, "flavour_name":"Unmatched flavour"}]).getvalue()
+        preview = self.upload(data, "preview")
+        self.assertIn("Duplicate flavour in this file", preview.text)
+        self.assertIn("Catalogue match needed", preview.text)
+        self.assertIn("Confirm to send 1 unmatched flavour to admins", preview.text)
+        self.assertEqual(self.upload(data, "apply", self.token(preview)).status_code, 302)
+        with base.flask_app.app_context():
+            db = get_db()
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM user_stash_items").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavours WHERE canonical_name='Unmatched flavour'").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM flavour_requests WHERE status='pending'").fetchone()[0], 1)
+
+
 class ELRStashTests(unittest.TestCase):
     setUp=MemberImportTests.setUp
     tearDown=MemberImportTests.tearDown

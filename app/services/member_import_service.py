@@ -14,14 +14,14 @@ from config.catalogue_product_policy import recipe_product_allowed
 from db import get_db
 from models import recipes_repo
 from services import flavour_request_service, recipe_story_service
-from services.member_csv_export_service import RECIPE_COLUMNS
+from services.member_csv_export_service import RECIPE_COLUMNS, FLAVOUR_COLUMNS
 
 MAX_BYTES = 32 * 1024 * 1024
 # Allow multipart headers and the existing stash quantity controls in addition
 # to the file itself. Keep Nginx's /imports body limit at least this large.
 MAX_REQUEST_BYTES = MAX_BYTES + 1024 * 1024
 MAX_ROWS = 2000
-# Native exports contain one record per ingredient per version, not per recipe.
+# Native exports can contain many ingredient and supplementary flavour records.
 MAX_NATIVE_ROWS = 50_000
 
 
@@ -184,6 +184,57 @@ def _native_text(value):
     return value
 
 
+def _native_flavours(rest, delimiter):
+    """Restore only stash records from the mixed TVW flavour export."""
+    entries = []
+    ignored = Counter()
+    history_types = {
+        "notebook": "private notebook", "community_note": "community note",
+        "personal_review": "personal review", "tasting_test": "tasting test",
+        "tasting_observation": "tasting observation", "reference_review": "reference review",
+    }
+    number = 0
+    for values in csv.reader(io.StringIO(rest, newline=""), delimiter=delimiter, strict=True):
+        if not values or not any(v.strip() for v in values):
+            continue
+        number += 1
+        if number > MAX_NATIVE_ROWS:
+            raise ValueError(f"Split the flavour export into files of at most {MAX_NATIVE_ROWS:,} records.")
+        entry = {"format": "tvw_stash", "name": f"Record {number}"}
+        if len(values) != len(FLAVOUR_COLUMNS):
+            entries.append({**entry, "issue": "The row has the wrong number of columns."})
+            continue
+        row = dict(zip(FLAVOUR_COLUMNS, map(_native_text, values)))
+        record_type = row["record_type"]
+        if record_type in history_types:
+            ignored[record_type] += 1
+            continue
+        if record_type != "stash":
+            entries.append({**entry, "issue": "Unknown TVW flavour record type."})
+            continue
+        entry.update(_stash_item(row["brand"], row["flavour_name"], row["quantity"], allow_missing_amount=True))
+        if "issue" not in entry:
+            if row["quantity_unit"].strip().lower() != "ml":
+                entry["issue"] = "Unsupported quantity unit. Only ml can be restored; no unit conversion was made."
+            elif row["quantity_status"] == "known":
+                if "quantity" not in entry:
+                    entry["issue"] = "Known stock requires a quantity in ml."
+            elif row["quantity_status"] == "unknown":
+                if "quantity" in entry:
+                    entry["issue"] = "Unknown stock must have a blank quantity."
+            else:
+                entry["issue"] = "Invalid quantity status."
+        entries.append(entry)
+    # Do not expose notebook/review content or render thousands of history
+    # rows in a stash preview. Count all skipped records explicitly instead.
+    for record_type, count in ignored.items():
+        entries.append({"format": "tvw_stash", "name": f"{count} {history_types[record_type]} record(s)",
+                        "record_count": count, "issue": "Not a stash record; this history is not restored by stash import."})
+    if not entries:
+        raise ValueError("This TVW flavour export contains no records.")
+    return "stash", entries
+
+
 def _native_recipes(rest, delimiter):
     groups={}
     number=0
@@ -294,6 +345,8 @@ def read_export(data):
         header = tuple(cell.strip().lower() for cell in next(csv.reader([first], delimiter=delimiter, strict=True)))
         if header == RECIPE_COLUMNS:
             return _native_recipes(rest, delimiter)
+        if header == FLAVOUR_COLUMNS:
+            return _native_flavours(rest, delimiter)
         if header == VC_HEADER:
             # VC downloads have a comma-delimited header and semicolon-delimited records.
             body_delimiter = ";" if re.match(r'\s*"?[0-9]+"?\s*;', rest) else delimiter
@@ -315,7 +368,7 @@ def read_export(data):
                 allow_missing_amount=True,
             )
         else:
-            raise ValueError("Use a TVW or VC recipe export, an ELR or SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
+            raise ValueError("Use a TVW recipe or flavour export, a VC recipe export, an ELR or SD stash export, or a stash CSV with brand, flavour, quantity_ml columns.")
 
         entries = []
         number=0
@@ -509,7 +562,7 @@ def preview(kind, entries, *, user_id, lab_linked):
 def fill_missing_amounts(rows, form):
     """Apply entered amounts only to matched, new items whose export lacked a quantity."""
     for index, row in enumerate(rows):
-        if "issue" in row or "quantity" in row:
+        if "issue" in row or "quantity" in row or row.get("format") == "tvw_stash":
             continue
         raw = form.get(f"quantity_{index}", "").strip()
         if not raw:
